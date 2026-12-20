@@ -7,7 +7,10 @@ listen = ["0.0.0.0:2053", "[::]:2053"]
 max_udp_payload = 1232
 # In-flight UDP queries; excess queries are dropped instead of queued.
 max_concurrent_queries = 4096
+# Open connections over TCP, DoT, DoH and DoQ together, and how many of them
+# one client address may hold.
 max_tcp_connections = 512
+max_connections_per_client = 64
 tcp_idle_timeout_secs = 10
 # Encrypted transports; all need [tls]. Conventional ports: DoT 853/tcp,
 # DoH 443/tcp, DoQ 853/udp.

@@ -8,11 +8,11 @@ use std::time::Duration;
 use kitsunedns_proto::header::HEADER_LEN;
 use kitsunedns_proto::message::MAX_MESSAGE_LEN;
 use quinn::{Connection, RecvStream, SendStream, VarInt};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::handler::{Handler, Transport};
-use crate::transport::stopping;
+use crate::transport::{ConnectionSlots, stopping};
 
 /// RFC 9250 section 4.3 error codes.
 const DOQ_NO_ERROR: u32 = 0x0;
@@ -37,12 +37,11 @@ pub(crate) fn server_config(
 pub(crate) async fn serve(
     endpoint: quinn::Endpoint,
     handler: Arc<Handler>,
-    limit: Arc<Semaphore>,
+    limit: Arc<ConnectionSlots>,
     stop: watch::Receiver<bool>,
 ) {
     while let Some(incoming) = endpoint.accept().await {
-        let Ok(permit) = limit.clone().try_acquire_owned() else {
-            tracing::warn!(peer = %incoming.remote_address(), "connection limit reached, refusing QUIC connection");
+        let Some(permit) = limit.take(incoming.remote_address().ip()) else {
             incoming.refuse();
             continue;
         };

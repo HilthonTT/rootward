@@ -35,6 +35,8 @@ pub struct ServerSection {
     pub max_udp_payload: u16,
     pub max_concurrent_queries: usize,
     pub max_tcp_connections: usize,
+    /// Of those, how many one client address may hold.
+    pub max_connections_per_client: usize,
     pub tcp_idle_timeout_secs: u64,
     /// DNS-over-TLS addresses (needs the `[tls]` section).
     pub dot_listen: Vec<SocketAddr>,
@@ -177,6 +179,7 @@ impl Default for ServerSection {
             max_udp_payload: 1232,
             max_concurrent_queries: defaults.max_concurrent_queries,
             max_tcp_connections: defaults.max_tcp_connections,
+            max_connections_per_client: defaults.max_connections_per_client,
             tcp_idle_timeout_secs: defaults.tcp_idle_timeout.as_secs(),
             dot_listen: defaults.dot_listen,
             doh_listen: defaults.doh_listen,
@@ -240,7 +243,10 @@ impl Config {
         if self.server.max_udp_payload < 512 {
             return Err("server.max_udp_payload must be at least 512".into());
         }
-        if self.server.max_concurrent_queries == 0 || self.server.max_tcp_connections == 0 {
+        if self.server.max_concurrent_queries == 0
+            || self.server.max_tcp_connections == 0
+            || self.server.max_connections_per_client == 0
+        {
             return Err("server limits must be greater than zero".into());
         }
         if self.rate_limit.ipv4_prefix_len > 32 || self.rate_limit.ipv6_prefix_len > 128 {
@@ -378,6 +384,7 @@ impl Config {
             listen: self.server.listen.clone(),
             max_concurrent_queries: self.server.max_concurrent_queries,
             max_tcp_connections: self.server.max_tcp_connections,
+            max_connections_per_client: self.server.max_connections_per_client,
             tcp_idle_timeout: Duration::from_secs(self.server.tcp_idle_timeout_secs),
             dot_listen: self.server.dot_listen.clone(),
             doh_listen: self.server.doh_listen.clone(),

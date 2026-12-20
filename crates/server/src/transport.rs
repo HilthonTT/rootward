@@ -5,7 +5,7 @@
 
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,8 +27,11 @@ pub struct ServerConfig {
     pub listen: Vec<SocketAddr>,
     /// In-flight UDP queries; excess datagrams are dropped.
     pub max_concurrent_queries: usize,
-    /// Open TCP connections; excess connections are closed immediately.
+    /// Open TCP, DoT, DoH and DoQ connections; excess connections are
+    /// closed immediately.
     pub max_tcp_connections: usize,
+    /// Of those, how many one client address may hold.
+    pub max_connections_per_client: usize,
     /// How long an idle TCP connection is kept open (RFC 7766).
     pub tcp_idle_timeout: Duration,
     /// DNS-over-TLS listeners (RFC 7858; port 853 by convention).
@@ -59,6 +62,7 @@ impl Default for ServerConfig {
             listen: vec!["127.0.0.1:2053".parse().expect("valid address")],
             max_concurrent_queries: 4096,
             max_tcp_connections: 512,
+            max_connections_per_client: 64,
             tcp_idle_timeout: Duration::from_secs(10),
             dot_listen: Vec::new(),
             doh_listen: Vec::new(),
@@ -187,6 +191,8 @@ impl Server {
         let max_connections = permits(self.config.max_tcp_connections);
         let queries = Arc::new(Semaphore::new(max_queries as usize));
         let connections = Arc::new(Semaphore::new(max_connections as usize));
+        let slots =
+            ConnectionSlots::new(connections.clone(), self.config.max_connections_per_client);
         let (stop_tx, stop) = watch::channel(false);
 
         for socket in self.udp {
@@ -198,7 +204,7 @@ impl Server {
             tasks.spawn(serve_tcp(
                 listener,
                 self.handler.clone(),
-                connections.clone(),
+                slots.clone(),
                 self.config.tcp_idle_timeout,
                 stop.clone(),
             ));
@@ -210,7 +216,7 @@ impl Server {
                 listener,
                 tls,
                 self.handler.clone(),
-                connections.clone(),
+                slots.clone(),
                 self.config.clone(),
                 stop.clone(),
             ));
@@ -222,7 +228,7 @@ impl Server {
                 listener,
                 tls,
                 self.handler.clone(),
-                connections.clone(),
+                slots.clone(),
                 self.config.clone(),
                 doh_path.clone(),
                 stop.clone(),
@@ -237,7 +243,7 @@ impl Server {
             tasks.spawn(doq::serve(
                 endpoint,
                 self.handler.clone(),
-                connections.clone(),
+                slots.clone(),
                 stop.clone(),
             ));
         }
@@ -304,21 +310,12 @@ async fn serve_udp(socket: Arc<UdpSocket>, handler: Arc<Handler>, limit: Arc<Sem
 async fn serve_tcp(
     listener: TcpListener,
     handler: Arc<Handler>,
-    limit: Arc<Semaphore>,
+    limit: Arc<ConnectionSlots>,
     idle: Duration,
     stop: watch::Receiver<bool>,
 ) {
     loop {
-        let (stream, peer) = match listener.accept().await {
-            Ok(x) => x,
-            Err(e) => {
-                tracing::warn!(error = %e, "TCP accept failed");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                continue;
-            }
-        };
-        let Ok(permit) = limit.clone().try_acquire_owned() else {
-            tracing::warn!(%peer, "connection limit reached, closing TCP connection");
+        let Some((stream, peer, permit)) = accept(&listener, &limit).await else {
             continue;
         };
         tokio::spawn(serve_connection(
@@ -333,11 +330,74 @@ async fn serve_tcp(
     }
 }
 
-/// Accepts a TCP connection within the connection limit.
+/// Connection limits: a total, and a share of it per client address, so
+/// one client can't hold every connection.
+pub(crate) struct ConnectionSlots {
+    total: Arc<Semaphore>,
+    per_client: std::sync::Mutex<std::collections::HashMap<IpAddr, usize>>,
+    max_per_client: usize,
+}
+
+/// One open connection's place within the limits, given back when dropped.
+pub(crate) struct Slot {
+    _permit: OwnedSemaphorePermit,
+    slots: Arc<ConnectionSlots>,
+    client: IpAddr,
+}
+
+impl ConnectionSlots {
+    fn new(total: Arc<Semaphore>, max_per_client: usize) -> Arc<ConnectionSlots> {
+        Arc::new(ConnectionSlots {
+            total,
+            per_client: Default::default(),
+            max_per_client: max_per_client.max(1),
+        })
+    }
+
+    /// A slot for a new connection from `client`, if both limits allow one.
+    pub(crate) fn take(self: &Arc<Self>, client: IpAddr) -> Option<Slot> {
+        // Peers on a dual-stack socket show up as IPv4-mapped addresses.
+        let client = client.to_canonical();
+        let mut per_client = self.per_client.lock().unwrap_or_else(|e| e.into_inner());
+        let open = per_client.entry(client).or_default();
+        if *open >= self.max_per_client {
+            tracing::warn!(%client, "per-client connection limit reached, closing connection");
+            return None;
+        }
+        let Ok(permit) = self.total.clone().try_acquire_owned() else {
+            tracing::warn!(%client, "connection limit reached, closing connection");
+            return None;
+        };
+        *open += 1;
+        Some(Slot {
+            _permit: permit,
+            slots: self.clone(),
+            client,
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut per_client = self
+            .slots
+            .per_client
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(open) = per_client.get_mut(&self.client) {
+            *open -= 1;
+            if *open == 0 {
+                per_client.remove(&self.client);
+            }
+        }
+    }
+}
+
+/// Accepts a TCP connection within the connection limits.
 async fn accept(
     listener: &TcpListener,
-    limit: &Arc<Semaphore>,
-) -> Option<(TcpStream, SocketAddr, OwnedSemaphorePermit)> {
+    limit: &Arc<ConnectionSlots>,
+) -> Option<(TcpStream, SocketAddr, Slot)> {
     let (stream, peer) = match listener.accept().await {
         Ok(x) => x,
         Err(e) => {
@@ -346,18 +406,15 @@ async fn accept(
             return None;
         }
     };
-    let Ok(permit) = limit.clone().try_acquire_owned() else {
-        tracing::warn!(%peer, "connection limit reached, closing connection");
-        return None;
-    };
-    Some((stream, peer, permit))
+    let slot = limit.take(peer.ip())?;
+    Some((stream, peer, slot))
 }
 
 async fn serve_dot(
     listener: TcpListener,
     tls: TlsAcceptor,
     handler: Arc<Handler>,
-    limit: Arc<Semaphore>,
+    limit: Arc<ConnectionSlots>,
     config: ServerConfig,
     stop: watch::Receiver<bool>,
 ) {
@@ -393,7 +450,7 @@ async fn serve_doh(
     listener: TcpListener,
     tls: TlsAcceptor,
     handler: Arc<Handler>,
-    limit: Arc<Semaphore>,
+    limit: Arc<ConnectionSlots>,
     config: ServerConfig,
     path: Arc<str>,
     stop: watch::Receiver<bool>,
@@ -531,7 +588,7 @@ async fn serve_connection<S>(
     peer: SocketAddr,
     handler: Arc<Handler>,
     idle: Duration,
-    _permit: OwnedSemaphorePermit,
+    _slot: Slot,
     transport: Transport,
     mut stop: watch::Receiver<bool>,
 ) where
