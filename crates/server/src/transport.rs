@@ -471,34 +471,88 @@ impl Drop for Busy {
     }
 }
 
+/// Queries answered at once on one connection; more wait to be read.
+const MAX_PIPELINED: usize = 32;
+
 /// Serves length-prefixed queries on one connection until it goes idle.
-async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
-    mut stream: S,
+///
+/// Queries are answered concurrently and each reply is sent as soon as it is
+/// ready (RFC 7766 section 6.2.1.1), so a slow recursive lookup doesn't hold
+/// up the answers behind it.
+async fn serve_connection<S>(
+    stream: S,
     peer: SocketAddr,
     handler: Arc<Handler>,
     idle: Duration,
     _permit: OwnedSemaphorePermit,
     transport: Transport,
-) {
-    loop {
-        let len = match timeout(idle, stream.read_u16()).await {
-            Ok(Ok(len)) => len as usize,
-            _ => return,
-        };
-        if len < HEADER_LEN {
-            return;
-        }
-        let mut buf = vec![0u8; len];
-        if !matches!(timeout(idle, stream.read_exact(&mut buf)).await, Ok(Ok(_))) {
-            return;
-        }
-        for resp in handler.handle_stream(&buf, peer.ip(), transport).await {
-            let mut framed = Vec::with_capacity(resp.len() + 2);
-            framed.extend_from_slice(&(resp.len() as u16).to_be_bytes());
-            framed.extend_from_slice(&resp);
-            if !matches!(timeout(idle, stream.write_all(&framed)).await, Ok(Ok(_))) {
+) where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    // Reading runs on its own task, so a message half read when a reply is
+    // ready isn't lost.
+    let (frames, mut incoming) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+    let read = tokio::spawn(async move {
+        while let Some(frame) = read_frame(&mut reader, idle).await {
+            if frames.send(frame).await.is_err() {
                 return;
             }
         }
+    });
+    let mut answering = JoinSet::new();
+    let mut reading = true;
+    loop {
+        tokio::select! {
+            frame = incoming.recv(), if reading && answering.len() < MAX_PIPELINED => match frame {
+                Some(data) => {
+                    let handler = handler.clone();
+                    answering.spawn(async move {
+                        handler.handle_stream(&data, peer.ip(), transport).await
+                    });
+                }
+                // The client went quiet or closed: finish what was asked.
+                None => reading = false,
+            },
+            Some(done) = answering.join_next() => {
+                let Ok(replies) = done else { continue };
+                if write_replies(&mut writer, replies, idle).await.is_err() {
+                    break;
+                }
+            }
+            else => break,
+        }
     }
+    read.abort();
+}
+
+/// Reads one length-prefixed message, or `None` when the connection is
+/// closed, idle for too long, or sends something too short to be DNS.
+async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R, idle: Duration) -> Option<Vec<u8>> {
+    let len = timeout(idle, reader.read_u16()).await.ok()?.ok()? as usize;
+    if len < HEADER_LEN {
+        return None;
+    }
+    let mut buf = vec![0u8; len];
+    timeout(idle, reader.read_exact(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    Some(buf)
+}
+
+async fn write_replies<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    replies: Vec<Vec<u8>>,
+    idle: Duration,
+) -> io::Result<()> {
+    for resp in replies {
+        let mut framed = Vec::with_capacity(resp.len() + 2);
+        framed.extend_from_slice(&(resp.len() as u16).to_be_bytes());
+        framed.extend_from_slice(&resp);
+        timeout(idle, writer.write_all(&framed))
+            .await
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+    }
+    Ok(())
 }
