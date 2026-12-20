@@ -151,6 +151,7 @@ cargo test --workspace                                         # unit + integrat
 cargo test -p kitsunedns-resolver --test live -- --ignored       # against the real internet
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
+cargo bench                                                    # criterion benchmarks; reports in target/criterion
 ```
 
 Fuzz targets for the message parser, zone file parser, names and the request handler live in [`fuzz/`](fuzz). They need nightly Rust and [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):

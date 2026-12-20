@@ -28,6 +28,8 @@ toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 tempfile = "3.27.0"
+# Benchmarks (`cargo bench`), without plots or parallel analysis.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
 # Encrypted transports (DoT, DoH, DoQ). ring keeps the build free of C/cmake
 # toolchains beyond what ring itself needs.

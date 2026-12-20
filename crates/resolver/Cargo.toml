@@ -29,6 +29,11 @@ bytes.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "cache"
+harness = false
 
 [lints]
 workspace = true

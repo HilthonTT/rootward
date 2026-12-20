@@ -18,6 +18,11 @@ thiserror.workspace = true
 
 [dev-dependencies]
 ring.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "wire"
+harness = false
 
 [lints]
 workspace = true
