@@ -1,38 +1,19 @@
 //! Queries on one TCP connection are answered as they finish, not in turn.
 
+mod common;
+
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kitsunedns_proto::message::MAX_MESSAGE_LEN;
-use kitsunedns_proto::{Message, Rcode, RecordType, zonefile};
-use kitsunedns_resolver::{Resolver, ResolverConfig, Upstream};
-use kitsunedns_server::{Acl, Handler, Server, ServerConfig, Zone, ZoneSet};
+use kitsunedns_proto::{Message, Rcode, RecordType};
+use kitsunedns_server::{Server, ServerConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 
-const ZONE: &str =
-    "$ORIGIN p.test.\n$TTL 300\n@ SOA ns host 1 60 30 600 60\n@ NS ns\nns A 192.0.2.1\n";
-
-/// A server for p.test whose recursion forwards to an upstream that never
-/// answers, so recursive queries are slow. Returns the server's address and
-/// the silent upstream, which must stay open.
-pub async fn slow_server() -> (SocketAddr, UdpSocket) {
-    let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let resolver = Resolver::new(ResolverConfig {
-        forwarders: vec![Upstream::from(silent.local_addr().unwrap())],
-        dnssec_validation: false,
-        query_timeout: Duration::from_millis(800),
-        ..ResolverConfig::default()
-    })
-    .into_shared();
-    let zone = Zone::new("p.test", zonefile::parse(ZONE, "p.test", "t").unwrap()).unwrap();
-    let handler = Arc::new(Handler::new(
-        ZoneSet::new(vec![zone]).unwrap(),
-        Some(resolver),
-        Acl::parse(&["127.0.0.0/8"]).unwrap(),
-        1232,
-    ));
+/// A server for p.test with slow recursion (see [`common::slow_handler`]).
+async fn slow_server() -> (SocketAddr, UdpSocket) {
+    let (handler, silent) = common::slow_handler().await;
     let server = Server::bind(
         ServerConfig {
             listen: vec!["127.0.0.1:0".parse().unwrap()],

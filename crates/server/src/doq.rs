@@ -8,11 +8,14 @@ use std::time::Duration;
 use kitsunedns_proto::header::HEADER_LEN;
 use kitsunedns_proto::message::MAX_MESSAGE_LEN;
 use quinn::{Connection, RecvStream, SendStream, VarInt};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
+use tokio::task::JoinSet;
 
 use crate::handler::{Handler, Transport};
+use crate::transport::stopping;
 
-/// RFC 9250 section 4.3 error code.
+/// RFC 9250 section 4.3 error codes.
+const DOQ_NO_ERROR: u32 = 0x0;
 const DOQ_PROTOCOL_ERROR: u32 = 0x2;
 
 pub(crate) fn server_config(
@@ -31,7 +34,12 @@ pub(crate) fn server_config(
     Ok(config)
 }
 
-pub(crate) async fn serve(endpoint: quinn::Endpoint, handler: Arc<Handler>, limit: Arc<Semaphore>) {
+pub(crate) async fn serve(
+    endpoint: quinn::Endpoint,
+    handler: Arc<Handler>,
+    limit: Arc<Semaphore>,
+    stop: watch::Receiver<bool>,
+) {
     while let Some(incoming) = endpoint.accept().await {
         let Ok(permit) = limit.clone().try_acquire_owned() else {
             tracing::warn!(peer = %incoming.remote_address(), "connection limit reached, refusing QUIC connection");
@@ -39,6 +47,7 @@ pub(crate) async fn serve(endpoint: quinn::Endpoint, handler: Arc<Handler>, limi
             continue;
         };
         let handler = handler.clone();
+        let mut stop = stop.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let conn = match incoming.await {
@@ -49,14 +58,28 @@ pub(crate) async fn serve(endpoint: quinn::Endpoint, handler: Arc<Handler>, limi
                 }
             };
             let client = conn.remote_address().ip();
-            while let Ok((send, recv)) = conn.accept_bi().await {
-                tokio::spawn(serve_stream(
-                    conn.clone(),
-                    send,
-                    recv,
-                    handler.clone(),
-                    client,
-                ));
+            let mut streams = JoinSet::new();
+            loop {
+                tokio::select! {
+                    accepted = conn.accept_bi() => {
+                        let Ok((send, recv)) = accepted else { break };
+                        streams.spawn(serve_stream(
+                            conn.clone(),
+                            send,
+                            recv,
+                            handler.clone(),
+                            client,
+                        ));
+                    }
+                    // Finished streams needn't be kept.
+                    Some(_) = streams.join_next() => {}
+                    // Shutting down: answer the open streams, then close.
+                    _ = stopping(&mut stop) => {
+                        while streams.join_next().await.is_some() {}
+                        conn.close(VarInt::from_u32(DOQ_NO_ERROR), b"shutting down");
+                        break;
+                    }
+                }
             }
         });
     }

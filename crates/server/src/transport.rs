@@ -12,7 +12,7 @@ use std::time::Duration;
 use kitsunedns_proto::header::HEADER_LEN;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -43,6 +43,8 @@ pub struct ServerConfig {
     pub tls_handshake_timeout: Duration,
     /// Plain-HTTP listener for `/metrics` (Prometheus) and `/health`.
     pub metrics_listen: Option<SocketAddr>,
+    /// On shutdown, how long queries already being answered get to finish.
+    pub shutdown_grace: Duration,
 }
 
 impl ServerConfig {
@@ -64,6 +66,7 @@ impl Default for ServerConfig {
             doq_listen: Vec::new(),
             tls_handshake_timeout: Duration::from_secs(5),
             metrics_listen: None,
+            shutdown_grace: Duration::from_secs(5),
         }
     }
 }
@@ -176,11 +179,15 @@ impl Server {
         &self.handler
     }
 
-    /// Serves until `shutdown` completes.
+    /// Serves until `shutdown` completes, then stops taking new queries and
+    /// waits (up to `shutdown_grace`) for those already being answered.
     pub async fn run(self, shutdown: impl Future<Output = ()>) {
         let mut tasks = JoinSet::new();
-        let queries = Arc::new(Semaphore::new(self.config.max_concurrent_queries));
-        let connections = Arc::new(Semaphore::new(self.config.max_tcp_connections));
+        let max_queries = permits(self.config.max_concurrent_queries);
+        let max_connections = permits(self.config.max_tcp_connections);
+        let queries = Arc::new(Semaphore::new(max_queries as usize));
+        let connections = Arc::new(Semaphore::new(max_connections as usize));
+        let (stop_tx, stop) = watch::channel(false);
 
         for socket in self.udp {
             tracing::info!(addr = %socket.local_addr().map(|a| a.to_string()).unwrap_or_default(), "listening on UDP");
@@ -193,6 +200,7 @@ impl Server {
                 self.handler.clone(),
                 connections.clone(),
                 self.config.tcp_idle_timeout,
+                stop.clone(),
             ));
         }
 
@@ -204,6 +212,7 @@ impl Server {
                 self.handler.clone(),
                 connections.clone(),
                 self.config.clone(),
+                stop.clone(),
             ));
         }
         let doh_path: Arc<str> = self.config.doh_path.clone().into();
@@ -216,6 +225,7 @@ impl Server {
                 connections.clone(),
                 self.config.clone(),
                 doh_path.clone(),
+                stop.clone(),
             ));
         }
         if let Some(listener) = self.metrics {
@@ -228,13 +238,35 @@ impl Server {
                 endpoint,
                 self.handler.clone(),
                 connections.clone(),
+                stop.clone(),
             ));
         }
 
         shutdown.await;
         tracing::info!("shutting down");
+        // Stop accepting, tell open connections to finish what they were
+        // asked, then wait until every query and connection has let go.
         tasks.shutdown().await;
+        let _ = stop_tx.send(true);
+        let drained = async {
+            let _queries = queries.acquire_many(max_queries).await;
+            let _connections = connections.acquire_many(max_connections).await;
+        };
+        if timeout(self.config.shutdown_grace, drained).await.is_err() {
+            tracing::warn!("gave up waiting for queries in progress");
+        }
     }
+}
+
+/// A limit as a semaphore permit count.
+fn permits(limit: usize) -> u32 {
+    limit.clamp(1, Semaphore::MAX_PERMITS.min(u32::MAX as usize)) as u32
+}
+
+/// Resolves once the server is shutting down.
+pub(crate) async fn stopping(stop: &mut watch::Receiver<bool>) {
+    // An error means the server is gone, which is a stop too.
+    let _ = stop.wait_for(|stopped| *stopped).await;
 }
 
 async fn serve_udp(socket: Arc<UdpSocket>, handler: Arc<Handler>, limit: Arc<Semaphore>) {
@@ -274,6 +306,7 @@ async fn serve_tcp(
     handler: Arc<Handler>,
     limit: Arc<Semaphore>,
     idle: Duration,
+    stop: watch::Receiver<bool>,
 ) {
     loop {
         let (stream, peer) = match listener.accept().await {
@@ -295,6 +328,7 @@ async fn serve_tcp(
             idle,
             permit,
             Transport::Tcp,
+            stop.clone(),
         ));
     }
 }
@@ -325,6 +359,7 @@ async fn serve_dot(
     handler: Arc<Handler>,
     limit: Arc<Semaphore>,
     config: ServerConfig,
+    stop: watch::Receiver<bool>,
 ) {
     loop {
         let Some((stream, peer, permit)) = accept(&listener, &limit).await else {
@@ -333,6 +368,7 @@ async fn serve_dot(
         let tls = tls.clone();
         let handler = handler.clone();
         let config = config.clone();
+        let stop = stop.clone();
         tokio::spawn(async move {
             match timeout(config.tls_handshake_timeout, tls.accept(stream)).await {
                 Ok(Ok(stream)) => {
@@ -343,6 +379,7 @@ async fn serve_dot(
                         config.tcp_idle_timeout,
                         permit,
                         Transport::Tls,
+                        stop,
                     )
                     .await
                 }
@@ -359,6 +396,7 @@ async fn serve_doh(
     limit: Arc<Semaphore>,
     config: ServerConfig,
     path: Arc<str>,
+    stop: watch::Receiver<bool>,
 ) {
     use hyper_util::rt::{TokioExecutor, TokioIo};
     loop {
@@ -369,6 +407,7 @@ async fn serve_doh(
         let handler = handler.clone();
         let path = path.clone();
         let config = config.clone();
+        let mut stop = stop.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let Ok(Ok(stream)) = timeout(config.tls_handshake_timeout, tls.accept(stream)).await
@@ -405,6 +444,14 @@ async fn serve_doh(
                 let deadline = activity.idle_deadline(idle);
                 tokio::select! {
                     res = conn.as_mut() => break res,
+                    // Answers requests in progress, then closes.
+                    _ = stopping(&mut stop) => {
+                        conn.as_mut().graceful_shutdown();
+                        break match timeout(config.shutdown_grace, conn.as_mut()).await {
+                            Ok(res) => res,
+                            Err(_) => Ok(()),
+                        };
+                    }
                     _ = tokio::time::sleep_until(deadline) => {
                         if activity.is_idle(idle) {
                             conn.as_mut().graceful_shutdown();
@@ -486,6 +533,7 @@ async fn serve_connection<S>(
     idle: Duration,
     _permit: OwnedSemaphorePermit,
     transport: Transport,
+    mut stop: watch::Receiver<bool>,
 ) where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -514,6 +562,11 @@ async fn serve_connection<S>(
                 // The client went quiet or closed: finish what was asked.
                 None => reading = false,
             },
+            // Shutting down: answer what was asked, read nothing more.
+            _ = stopping(&mut stop), if reading => {
+                reading = false;
+                read.abort();
+            }
             Some(done) = answering.join_next() => {
                 let Ok(replies) = done else { continue };
                 if write_replies(&mut writer, replies, idle).await.is_err() {
