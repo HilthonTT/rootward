@@ -83,15 +83,23 @@ fn write_private(path: &Path, contents: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    std::fs::write(path, format!("{contents}\n"))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // Created with its final mode, so the key is never readable by others,
+    // not even briefly; create_new refuses to replace an existing key.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    Ok(())
+    options
+        .open(path)
+        .and_then(|mut file| {
+            use std::io::Write;
+            file.write_all(format!("{contents}\n").as_bytes())?;
+            file.sync_all()
+        })
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Loads (or creates) both keys for a zone.
@@ -208,6 +216,25 @@ mod serial_tests {
         assert_eq!(load_serial(dir.path(), "example.test"), None);
         save_serial(dir.path(), "example.test", 10);
         assert_eq!(load_serial(dir.path(), "example.test"), Some(10));
+    }
+
+    #[test]
+    fn new_keys_are_private_and_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys").join("k.private");
+        let key = load_or_create_key(&path, true).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(
+            write_private(&path, "other").is_err(),
+            "an existing key is kept"
+        );
+        let again = load_or_create_key(&path, true).unwrap();
+        assert_eq!(again.key_tag(), key.key_tag());
     }
 
     #[test]
