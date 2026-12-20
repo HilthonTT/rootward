@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 
 use kitsunedns_proto::dnssec::Security;
+use kitsunedns_proto::header::HEADER_LEN;
 use kitsunedns_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD, peek_header};
 use kitsunedns_proto::time::serial_le;
 use kitsunedns_proto::types::{CLASS_IN, OPCODE_NOTIFY, OPCODE_QUERY};
@@ -141,7 +142,11 @@ impl Handler {
             && q.qclass == CLASS_IN
         {
             self.metrics.query(transport);
-            return self.transfer(&req, client);
+            let mut out = self.transfer(&req, client);
+            for resp in &mut out {
+                echo_question_case(data, resp);
+            }
+            return out;
         }
         self.handle(data, client, transport)
             .await
@@ -239,6 +244,17 @@ impl Handler {
     /// Handles one wire-format request. Returns `None` when no reply
     /// should be sent (e.g. the packet was itself a response).
     pub async fn handle(
+        &self,
+        data: &[u8],
+        client: IpAddr,
+        transport: Transport,
+    ) -> Option<Vec<u8>> {
+        let mut resp = self.handle_message(data, client, transport).await?;
+        echo_question_case(data, &mut resp);
+        Some(resp)
+    }
+
+    async fn handle_message(
         &self,
         data: &[u8],
         client: IpAddr,
@@ -452,6 +468,42 @@ fn strip_dnssec(records: Vec<Record>, dnssec_ok: bool, qtype: RecordType) -> Vec
         .collect()
 }
 
+/// Spells the response's question name the way the request did.
+///
+/// Names are lowercased when parsed, but clients that randomize the case of
+/// their questions to detect spoofing (DNS 0x20) expect their own spelling
+/// back, so the response bytes are patched with the request's.
+fn echo_question_case(req: &[u8], resp: &mut [u8]) {
+    let (Some(asked), Some(answered)) = (question_name(req), question_name(resp)) else {
+        return;
+    };
+    let asked = &req[asked];
+    let answered = &mut resp[answered];
+    if asked.eq_ignore_ascii_case(answered) {
+        answered.copy_from_slice(asked);
+    }
+}
+
+/// Where the first question's name sits in a wire-format message, if the
+/// message has a question and its name is uncompressed.
+fn question_name(msg: &[u8]) -> Option<std::ops::Range<usize>> {
+    let header = msg.get(..HEADER_LEN)?;
+    if u16::from_be_bytes([header[4], header[5]]) == 0 {
+        return None;
+    }
+    let mut end = HEADER_LEN;
+    loop {
+        let len = *msg.get(end)? as usize;
+        end += 1;
+        match len {
+            0 => break,
+            l if l & 0xC0 != 0 => return None,
+            l => end += l,
+        }
+    }
+    (end <= msg.len()).then_some(HEADER_LEN..end)
+}
+
 /// A FORMERR reply for a request we couldn't parse, if its header is
 /// readable and it isn't itself a response.
 fn formerr_for(data: &[u8]) -> Option<Vec<u8>> {
@@ -489,6 +541,30 @@ mod tests {
         let other = failure_ede("resolution failed: query budget exhausted");
         assert_eq!(other.code, ExtendedError::OTHER);
         assert!(other.text.contains("budget"));
+    }
+
+    #[tokio::test]
+    async fn echoes_the_question_case() {
+        let handler = Handler::new(ZoneSet::default(), None, Acl::default(), 1232);
+        let mut req = Message::query(7, "www.example.com", RecordType::A, None)
+            .to_bytes(MAX_MESSAGE_LEN)
+            .unwrap();
+        // "Www.ExAmple.com", as a client using DNS 0x20 might ask.
+        for i in [14, 18, 20] {
+            req[i] = req[i].to_ascii_uppercase();
+        }
+        let resp = handler
+            .handle(&req, "192.0.2.1".parse().unwrap(), Transport::Udp)
+            .await
+            .unwrap();
+        let name = question_name(&req).unwrap();
+        assert_eq!(&resp[name.clone()], &req[name]);
+        assert_eq!(Message::from_bytes(&resp).unwrap().header.id, 7);
+
+        // Compressed or missing questions are left alone.
+        let mut short = resp.clone();
+        short[4..6].copy_from_slice(&[0, 0]);
+        assert!(question_name(&short).is_none());
     }
 
     #[tokio::test]
