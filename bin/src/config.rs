@@ -28,7 +28,7 @@ pub struct Config {
     pub base_dir: PathBuf,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServerSection {
     pub listen: Vec<SocketAddr>,
@@ -50,14 +50,14 @@ pub struct ServerSection {
 }
 
 /// Certificate for DoT, DoH and DoQ (PEM files; reloaded on SIGHUP).
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TlsSection {
     pub cert_file: Option<PathBuf>,
     pub key_file: Option<PathBuf>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RecursionSection {
     pub enabled: bool,
@@ -78,7 +78,7 @@ pub struct RecursionSection {
     pub qname_minimisation: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CacheSection {
     pub max_entries: usize,
@@ -92,7 +92,7 @@ pub struct CacheSection {
 }
 
 /// Response rate limiting and per-client query quotas.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RateLimitSection {
     pub responses_per_second: u32,
@@ -395,6 +395,25 @@ impl Config {
         }
     }
 
+    /// Sections that differ from `old` in ways only a restart applies. A
+    /// reload applies zones, `recursion.allow` and `[rate_limit]`, and
+    /// re-reads the TLS files it already had.
+    pub fn needs_restart(&self, old: &Config) -> Vec<&'static str> {
+        let recursion = RecursionSection {
+            allow: old.recursion.allow.clone(),
+            ..self.recursion.clone()
+        };
+        [
+            ("server", self.server != old.server),
+            ("tls", self.tls != old.tls),
+            ("recursion", recursion != old.recursion),
+            ("cache", self.cache != old.cache),
+        ]
+        .into_iter()
+        .filter_map(|(name, changed)| changed.then_some(name))
+        .collect()
+    }
+
     /// Certificate and key paths, when both are configured.
     pub fn tls_files(&self) -> Option<(PathBuf, PathBuf)> {
         Some((
@@ -471,6 +490,19 @@ mod tests {
             panic!("example zone is a primary zone");
         };
         assert!(file.exists());
+    }
+
+    #[test]
+    fn reloads_tell_what_needs_a_restart() {
+        let old: Config = toml::from_str("").unwrap();
+        let acl: Config =
+            toml::from_str("[recursion]\nallow = [\"10.0.0.0/8\"]\n[rate_limit]\nslip = 1\n")
+                .unwrap();
+        assert!(acl.needs_restart(&old).is_empty(), "applied by a reload");
+        let moved: Config =
+            toml::from_str("[server]\nlisten = [\"127.0.0.1:5300\"]\n[cache]\nmax_entries = 5\n")
+                .unwrap();
+        assert_eq!(moved.needs_restart(&old), ["server", "cache"]);
     }
 
     #[test]

@@ -35,9 +35,9 @@ pub enum Transport {
 pub struct Handler {
     zones: RwLock<Arc<ZoneSet>>,
     resolver: Option<Arc<Resolver>>,
-    recursion_acl: Acl,
+    recursion_acl: RwLock<Acl>,
     max_udp_payload: u16,
-    rate_limiter: Option<RateLimiter>,
+    rate_limiter: RwLock<Option<Arc<RateLimiter>>>,
     metrics: Metrics,
     /// Secondary zones: who may NOTIFY us, and how to wake the refresher.
     secondaries: RwLock<HashMap<String, Secondary>>,
@@ -62,18 +62,32 @@ impl Handler {
         Handler {
             zones: RwLock::new(Arc::new(zones)),
             resolver,
-            recursion_acl,
+            recursion_acl: RwLock::new(recursion_acl),
             max_udp_payload: max_udp_payload.max(MIN_UDP_PAYLOAD),
-            rate_limiter: None,
+            rate_limiter: RwLock::new(None),
             metrics: Metrics::default(),
             secondaries: RwLock::new(HashMap::new()),
         }
     }
 
     /// Enables response rate limiting and per-client query quotas.
-    pub fn with_rate_limiter(mut self, limiter: RateLimiter) -> Handler {
-        self.rate_limiter = Some(limiter);
+    pub fn with_rate_limiter(self, limiter: RateLimiter) -> Handler {
+        self.set_rate_limiter(Some(limiter));
         self
+    }
+
+    /// Replaces the rate limiter (`None` turns rate limiting off).
+    pub fn set_rate_limiter(&self, limiter: Option<RateLimiter>) {
+        *self.rate_limiter.write().expect("rate limiter lock") = limiter.map(Arc::new);
+    }
+
+    fn rate_limiter(&self) -> Option<Arc<RateLimiter>> {
+        self.rate_limiter.read().expect("rate limiter lock").clone()
+    }
+
+    /// Replaces the clients allowed to use recursion.
+    pub fn set_recursion_acl(&self, acl: Acl) {
+        *self.recursion_acl.write().expect("recursion ACL lock") = acl;
     }
 
     /// Atomically swaps in a new set of zones (used for reloads).
@@ -114,6 +128,14 @@ impl Handler {
         );
     }
 
+    /// Forgets a secondary zone registered with [`Handler::register_secondary`].
+    pub fn unregister_secondary(&self, origin: &str) {
+        self.secondaries
+            .write()
+            .expect("secondaries lock")
+            .remove(origin);
+    }
+
     pub fn metrics(&self) -> &Metrics {
         &self.metrics
     }
@@ -123,7 +145,12 @@ impl Handler {
     }
 
     fn recursion_allowed(&self, client: IpAddr) -> bool {
-        self.resolver.is_some() && self.recursion_acl.allows(client)
+        self.resolver.is_some()
+            && self
+                .recursion_acl
+                .read()
+                .expect("recursion ACL lock")
+                .allows(client)
     }
 
     /// Handles one request on a stream transport, where zone transfers can
@@ -271,7 +298,8 @@ impl Handler {
             return None;
         }
         self.metrics.query(transport);
-        if let Some(rl) = &self.rate_limiter
+        let rate_limiter = self.rate_limiter();
+        if let Some(rl) = &rate_limiter
             && !rl.allow_query(client)
         {
             tracing::debug!(%client, "query quota exceeded");
@@ -285,7 +313,7 @@ impl Handler {
         }
         let mut resp = self.respond(&req, client).await;
         if transport == Transport::Udp
-            && let Some(rl) = &self.rate_limiter
+            && let Some(rl) = &rate_limiter
         {
             let verdict = rl.check_response(client, &resp);
             self.metrics.rate_limited(verdict);
@@ -389,7 +417,12 @@ impl Handler {
             resp.set_rcode(Rcode::REFUSED);
             let why = if self.resolver.is_none() {
                 ExtendedError::new(ExtendedError::NOT_AUTHORITATIVE, "recursion is disabled")
-            } else if !self.recursion_acl.allows(client) {
+            } else if !self
+                .recursion_acl
+                .read()
+                .expect("recursion ACL lock")
+                .allows(client)
+            {
                 ExtendedError::new(ExtendedError::PROHIBITED, "recursion not allowed")
             } else {
                 ExtendedError::new(ExtendedError::NOT_AUTHORITATIVE, "recursion not desired")

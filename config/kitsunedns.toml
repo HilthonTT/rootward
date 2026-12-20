@@ -1,4 +1,8 @@
 # kitsunedns configuration. Every key is optional; defaults are shown.
+#
+# SIGHUP reloads this file: zones, recursion.allow and [rate_limit] change at
+# once (and zone files and the TLS certificate are re-read); other changes are
+# logged and apply after a restart.
 
 [server]
 # UDP and TCP are both served on each address.

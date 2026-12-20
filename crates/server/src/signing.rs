@@ -10,7 +10,7 @@ use kitsunedns_proto::dnssec::sign::{Denial, SigningKey, sign_zone_with};
 use kitsunedns_proto::time::serial_le;
 use kitsunedns_proto::{RData, Record, RecordType};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigningConfig {
     /// Directory holding `<origin>.ksk.pk8` and `<origin>.zsk.pk8`; missing
     /// keys are generated.

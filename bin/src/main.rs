@@ -160,15 +160,25 @@ fn run_server(config_path: Option<&Path>, check: bool) -> Result<(), String> {
         manager.start();
 
         #[cfg(unix)]
-        tokio::spawn(reload_on_sighup(manager, handler, certs));
+        tokio::spawn(reload_on_sighup(
+            config_path.map(Path::to_path_buf),
+            config,
+            manager,
+            handler,
+            certs,
+        ));
 
         server.run(shutdown_signal()).await;
         Ok(())
     })
 }
 
+/// On SIGHUP: re-reads the configuration file, if there is one, then the
+/// zone files and the TLS certificate.
 #[cfg(unix)]
 async fn reload_on_sighup(
+    config_path: Option<PathBuf>,
+    mut config: Config,
     manager: Arc<ZoneManager>,
     handler: Arc<Handler>,
     certs: Option<Arc<CertStore>>,
@@ -187,16 +197,51 @@ async fn reload_on_sighup(
                 }
             }
         }
-        match manager.reload() {
+        let reloaded = match &config_path {
+            Some(path) => match apply_config(path, &config, &manager, &handler) {
+                Ok((new, count)) => {
+                    config = new;
+                    Ok(count)
+                }
+                Err(e) => Err(e),
+            },
+            None => manager.reload(),
+        };
+        match reloaded {
             Ok(count) => {
                 if let Some(resolver) = handler.resolver() {
                     resolver.clear_cache();
                 }
                 tracing::info!(zones = count, "reloaded zones");
             }
-            Err(e) => tracing::error!("zone reload failed, keeping previous zones: {e}"),
+            Err(e) => tracing::error!("reload failed, keeping the previous configuration: {e}"),
         }
     }
+}
+
+/// Loads the configuration file again and applies what can change while
+/// running: the zones, the recursion ACL and the rate limits. Everything
+/// must load, or nothing changes. Returns the new configuration and the
+/// number of zones.
+#[cfg(unix)]
+fn apply_config(
+    path: &Path,
+    old: &Config,
+    manager: &Arc<ZoneManager>,
+    handler: &Handler,
+) -> Result<(Config, usize), String> {
+    let new = Config::load(path)?;
+    let zones = new.zone_configs()?;
+    let acl = Acl::parse(&new.recursion.allow)?;
+    for section in new.needs_restart(old) {
+        tracing::warn!("changes to [{section}] apply after a restart");
+    }
+    let count = manager.reconfigure(zones)?;
+    handler.set_recursion_acl(acl);
+    if new.rate_limit != old.rate_limit {
+        handler.set_rate_limiter(Some(RateLimiter::new(new.rate_limit_config())));
+    }
+    Ok((new, count))
 }
 
 async fn shutdown_signal() {

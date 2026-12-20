@@ -4,6 +4,7 @@
 //! zones in sync with their primaries (SOA refresh/retry/expire timers,
 //! NOTIFY, AXFR).
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -24,7 +25,7 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
 const MIN_REFRESH: Duration = Duration::from_secs(30);
 const MAX_REFRESH: Duration = Duration::from_secs(86_400);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZoneConfig {
     pub origin: String,
     pub source: ZoneSource,
@@ -34,7 +35,7 @@ pub struct ZoneConfig {
     pub notify: Vec<SocketAddr>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ZoneSource {
     /// Loaded from a zone file, and signed with DNSSEC when `signing` is
     /// set.
@@ -51,17 +52,20 @@ pub enum ZoneSource {
 }
 
 pub struct ZoneManager {
-    configs: Vec<ZoneConfig>,
+    configs: Mutex<Vec<ZoneConfig>>,
     handler: Arc<Handler>,
     /// Serializes reloads.
     reload_lock: Mutex<()>,
+    /// Each zone's background task (re-signing or secondary refresh).
+    tasks: Mutex<HashMap<String, tokio::task::AbortHandle>>,
 }
 
 impl ZoneConfig {
     /// Loads the zone from disk. `current` is the zone being served, if
-    /// any: a signed zone whose content is unchanged is kept as it is, and
-    /// changed content gets a serial above the current one.
-    fn load_with(&self, current: Option<&Zone>) -> Result<Option<Zone>, String> {
+    /// any: a signed zone whose content is unchanged is kept as it is
+    /// (unless `resign`), and changed content gets a serial above the
+    /// current one.
+    fn load_with(&self, current: Option<&Zone>, resign: bool) -> Result<Option<Zone>, String> {
         if let ZoneSource::Primary {
             file,
             signing: Some(signing),
@@ -69,6 +73,7 @@ impl ZoneConfig {
         {
             let unsigned = read_records(&self.origin, file)?;
             if let Some(cur) = current
+                && !resign
                 && signing::content_view(&unsigned) == signing::content_view(&cur.records())
                 && !signing::resign_after(&cur.records(), signing.validity).is_zero()
             {
@@ -97,7 +102,7 @@ impl ZoneConfig {
                 file,
                 signing: None,
             } => Zone::load(&self.origin, file)?,
-            ZoneSource::Primary { .. } => return self.load_with(None),
+            ZoneSource::Primary { .. } => return self.load_with(None, false),
             ZoneSource::Secondary {
                 file: Some(file), ..
             } if file.exists() => match Zone::load(&self.origin, file) {
@@ -132,9 +137,10 @@ pub fn load_zones(configs: &[ZoneConfig]) -> Result<ZoneSet, String> {
 impl ZoneManager {
     pub fn new(configs: Vec<ZoneConfig>, handler: Arc<Handler>) -> Arc<ZoneManager> {
         Arc::new(ZoneManager {
-            configs,
+            configs: Mutex::new(configs),
             handler,
             reload_lock: Mutex::new(()),
+            tasks: Mutex::new(HashMap::new()),
         })
     }
 
@@ -142,27 +148,129 @@ impl ZoneManager {
     /// their secondaries.
     pub fn start(self: &Arc<Self>) {
         let zones = self.handler.zones();
-        for config in &self.configs {
-            match &config.source {
-                ZoneSource::Primary { signing, .. } => {
-                    if let Some(zone) = zones.get(&config.origin) {
-                        self.send_notifies(config, zone);
-                    }
-                    if let Some(signing) = signing {
-                        tokio::spawn(self.clone().run_signer(config.clone(), signing.clone()));
-                    }
+        for config in self.configs() {
+            if let Some(zone) = zones.get(&config.origin)
+                && config.is_primary()
+            {
+                self.send_notifies(&config, zone);
+            }
+            self.start_tasks(&config);
+        }
+    }
+
+    fn configs(&self) -> Vec<ZoneConfig> {
+        self.configs.lock().expect("zone configs lock").clone()
+    }
+
+    /// Starts a zone's background task: re-signing for a signed primary,
+    /// refreshing for a secondary.
+    fn start_tasks(self: &Arc<Self>, config: &ZoneConfig) {
+        let task = match &config.source {
+            ZoneSource::Primary {
+                signing: Some(signing),
+                ..
+            } => tokio::spawn(self.clone().run_signer(config.clone(), signing.clone())),
+            ZoneSource::Primary { signing: None, .. } => return,
+            ZoneSource::Secondary { primaries, .. } => {
+                let wake = Arc::new(tokio::sync::Notify::new());
+                self.handler.register_secondary(
+                    &config.origin,
+                    primaries.iter().map(|p| p.ip()).collect(),
+                    wake.clone(),
+                );
+                tokio::spawn(self.clone().run_secondary(config.clone(), wake))
+            }
+        };
+        self.tasks
+            .lock()
+            .expect("zone tasks lock")
+            .insert(config.origin.clone(), task.abort_handle());
+    }
+
+    /// Stops a zone's background task, if it has one.
+    fn stop_tasks(&self, origin: &str) {
+        if let Some(task) = self.tasks.lock().expect("zone tasks lock").remove(origin) {
+            task.abort();
+        }
+        self.handler.unregister_secondary(origin);
+    }
+
+    /// Switches to a new list of zones, as when the configuration file is
+    /// reloaded: zones no longer listed stop being served, new ones start,
+    /// zones whose settings changed restart with the new settings, and the
+    /// rest are reloaded like [`ZoneManager::reload`]. Every primary zone
+    /// must load, or nothing changes. Returns the number of zones.
+    pub fn reconfigure(self: &Arc<Self>, configs: Vec<ZoneConfig>) -> Result<usize, String> {
+        let _guard = self.reload_lock.lock().expect("reload lock");
+        let old = self.configs();
+        let before = self.handler.zones();
+        let previous = |origin: &str| old.iter().find(|o| o.origin == origin);
+
+        let mut loaded = HashMap::new();
+        for config in configs.iter().filter(|c| c.is_primary()) {
+            // A zone that was a secondary starts afresh; one whose signing
+            // settings changed is re-signed. Either way its serial only
+            // goes up.
+            let was = previous(&config.origin);
+            let current = before
+                .get(&config.origin)
+                .filter(|_| was.is_some_and(ZoneConfig::is_primary))
+                .map(|z| z.as_ref());
+            if let Some(zone) = config.load_with(current, was != Some(config))? {
+                loaded.insert(config.origin.clone(), Arc::new(zone));
+            }
+        }
+
+        for gone in old
+            .iter()
+            .filter(|o| !configs.iter().any(|c| c.origin == o.origin))
+        {
+            self.stop_tasks(&gone.origin);
+            self.handler.remove_zone(&gone.origin);
+            tracing::info!(zone = %name::fqdn(&gone.origin), "zone removed");
+        }
+        for config in &configs {
+            let was = previous(&config.origin);
+            let unchanged = was == Some(config);
+            if !unchanged {
+                self.stop_tasks(&config.origin);
+            }
+            if let Some(zone) = loaded.remove(&config.origin) {
+                let changed = before
+                    .get(&config.origin)
+                    .is_none_or(|old| old.serial() != zone.serial());
+                self.handler.put_zone(zone.clone());
+                if changed {
+                    self.send_notifies(config, &zone);
                 }
-                ZoneSource::Secondary { primaries, .. } => {
-                    let wake = Arc::new(tokio::sync::Notify::new());
-                    self.handler.register_secondary(
-                        &config.origin,
-                        primaries.iter().map(|p| p.ip()).collect(),
-                        wake.clone(),
-                    );
-                    tokio::spawn(self.clone().run_secondary(config.clone(), wake));
+            } else if !unchanged {
+                // A new or changed secondary zone: keep serving what it had,
+                // under the new transfer ACL, or its saved copy.
+                let kept = before
+                    .get(&config.origin)
+                    .filter(|_| was.is_some_and(|w| !w.is_primary()))
+                    .map(|z| Zone::new(&config.origin, z.records()))
+                    .transpose()?;
+                self.handler.remove_zone(&config.origin);
+                let zone = match kept {
+                    Some(zone) => Some(zone),
+                    None => config.load()?,
+                };
+                if let Some(zone) = zone {
+                    let zone = zone.with_transfer_acl(config.allow_transfer.clone());
+                    self.handler.put_zone(Arc::new(zone));
+                }
+            }
+            if !unchanged {
+                self.start_tasks(config);
+                if was.is_none() {
+                    tracing::info!(zone = %name::fqdn(&config.origin), "zone added");
                 }
             }
         }
+        let count = configs.len();
+        *self.configs.lock().expect("zone configs lock") = configs;
+        Ok(count)
     }
 
     /// Re-reads primary zone files. All of them must load, or nothing
@@ -171,9 +279,10 @@ impl ZoneManager {
         let _guard = self.reload_lock.lock().expect("reload lock");
         let before = self.handler.zones();
         let mut loaded = Vec::new();
-        for config in self.configs.iter().filter(|c| c.is_primary()) {
+        let configs = self.configs();
+        for config in configs.iter().filter(|c| c.is_primary()) {
             let current = before.get(&config.origin).map(|z| z.as_ref());
-            if let Some(zone) = config.load_with(current)? {
+            if let Some(zone) = config.load_with(current, false)? {
                 loaded.push((config, Arc::new(zone)));
             }
         }
