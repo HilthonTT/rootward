@@ -589,6 +589,7 @@ dependencies = [
  "kitsunedns-proto",
  "kitsunedns-resolver",
  "quinn",
+ "quinn-udp",
  "rand",
  "rcgen",
  "rustls",

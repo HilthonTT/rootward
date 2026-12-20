@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kitsunedns_proto::header::HEADER_LEN;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use quinn_udp::{RecvMeta, Transmit, UdpSocketState};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, Interest};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
@@ -78,7 +79,7 @@ impl Default for ServerConfig {
 pub struct Server {
     config: ServerConfig,
     handler: Arc<Handler>,
-    udp: Vec<Arc<UdpSocket>>,
+    udp: Vec<(Arc<UdpSocket>, Arc<UdpSocketState>)>,
     tcp: Vec<TcpListener>,
     dot: Vec<(TcpListener, TlsAcceptor)>,
     doh: Vec<(TcpListener, TlsAcceptor)>,
@@ -105,8 +106,11 @@ impl Server {
         for addr in &config.listen {
             let socket = UdpSocket::bind(addr).await?;
             let actual = socket.local_addr()?;
+            // Asks the kernel which address each query was sent to, so the
+            // reply can come from it (see serve_udp).
+            let state = UdpSocketState::new((&socket).into())?;
             tcp.push(TcpListener::bind(actual).await?);
-            udp.push(Arc::new(socket));
+            udp.push((Arc::new(socket), Arc::new(state)));
         }
         let (mut dot, mut doh, mut doq) = (Vec::new(), Vec::new(), Vec::new());
         if config.needs_tls() {
@@ -175,7 +179,7 @@ impl Server {
     pub fn local_addrs(&self) -> Vec<SocketAddr> {
         self.udp
             .iter()
-            .filter_map(|s| s.local_addr().ok())
+            .filter_map(|(s, _)| s.local_addr().ok())
             .collect()
     }
 
@@ -195,9 +199,14 @@ impl Server {
             ConnectionSlots::new(connections.clone(), self.config.max_connections_per_client);
         let (stop_tx, stop) = watch::channel(false);
 
-        for socket in self.udp {
+        for (socket, state) in self.udp {
             tracing::info!(addr = %socket.local_addr().map(|a| a.to_string()).unwrap_or_default(), "listening on UDP");
-            tasks.spawn(serve_udp(socket, self.handler.clone(), queries.clone()));
+            tasks.spawn(serve_udp(
+                socket,
+                state,
+                self.handler.clone(),
+                queries.clone(),
+            ));
         }
         for listener in self.tcp {
             tracing::info!(addr = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), "listening on TCP");
@@ -275,35 +284,74 @@ pub(crate) async fn stopping(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|stopped| *stopped).await;
 }
 
-async fn serve_udp(socket: Arc<UdpSocket>, handler: Arc<Handler>, limit: Arc<Semaphore>) {
-    let mut buf = vec![0u8; 65_535];
+/// Serves UDP queries.
+///
+/// Replies leave from the address each query was sent to. On a socket bound
+/// to a wildcard address (`0.0.0.0`, `[::]`) of a host with several
+/// addresses, the kernel would otherwise pick the source address by route,
+/// and clients drop replies from an address they didn't ask.
+async fn serve_udp(
+    socket: Arc<UdpSocket>,
+    state: Arc<UdpSocketState>,
+    handler: Arc<Handler>,
+    limit: Arc<Semaphore>,
+) {
+    // With receive offload (GRO), one read can return several datagrams
+    // from the same client, laid end to end.
+    let mut buf = vec![0u8; 65_535 * state.gro_segments().max(1)];
     loop {
-        let (len, peer) = match socket.recv_from(&mut buf).await {
-            Ok(x) => x,
-            Err(e) => {
-                // e.g. ICMP port unreachable surfacing on some platforms.
-                tracing::debug!(error = %e, "UDP receive error");
-                continue;
-            }
-        };
-        if len < HEADER_LEN {
+        let mut meta = [RecvMeta::default()];
+        let received = socket
+            .async_io(Interest::READABLE, || {
+                let mut bufs = [std::io::IoSliceMut::new(&mut buf)];
+                state.recv((&*socket).into(), &mut bufs, &mut meta)
+            })
+            .await;
+        if let Err(e) = received {
+            // e.g. ICMP port unreachable surfacing on some platforms.
+            tracing::debug!(error = %e, "UDP receive error");
             continue;
         }
-        let Ok(permit) = limit.clone().try_acquire_owned() else {
-            tracing::warn!(%peer, "query limit reached, dropping UDP query");
-            continue;
+        let [meta] = meta;
+        let stride = if meta.stride == 0 {
+            meta.len
+        } else {
+            meta.stride
         };
-        let data = buf[..len].to_vec();
-        let socket = socket.clone();
-        let handler = handler.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            if let Some(resp) = handler.handle(&data, peer.ip(), Transport::Udp).await
-                && let Err(e) = socket.send_to(&resp, peer).await
-            {
-                tracing::debug!(%peer, error = %e, "UDP send failed");
+        for datagram in buf[..meta.len].chunks(stride.max(1)) {
+            if datagram.len() < HEADER_LEN {
+                continue;
             }
-        });
+            let peer = meta.addr;
+            let Ok(permit) = limit.clone().try_acquire_owned() else {
+                tracing::warn!(%peer, "query limit reached, dropping UDP query");
+                continue;
+            };
+            let data = datagram.to_vec();
+            let (socket, state, handler) = (socket.clone(), state.clone(), handler.clone());
+            let local = meta.dst_ip;
+            tokio::spawn(async move {
+                let _permit = permit;
+                let Some(resp) = handler.handle(&data, peer.ip(), Transport::Udp).await else {
+                    return;
+                };
+                let transmit = Transmit {
+                    destination: peer,
+                    ecn: None,
+                    contents: &resp,
+                    segment_size: None,
+                    src_ip: local,
+                };
+                let sent = socket
+                    .async_io(Interest::WRITABLE, || {
+                        state.try_send((&*socket).into(), &transmit)
+                    })
+                    .await;
+                if let Err(e) = sent {
+                    tracing::debug!(%peer, error = %e, "UDP send failed");
+                }
+            });
+        }
     }
 }
 

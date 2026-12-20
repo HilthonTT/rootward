@@ -384,6 +384,7 @@ dependencies = [
  "kitsunedns-proto",
  "kitsunedns-resolver",
  "quinn",
+ "quinn-udp",
  "rand",
  "rustls",
  "rustls-pki-types",
