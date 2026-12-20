@@ -77,7 +77,7 @@ Let kitsunedns sign the zone itself:
 [[zones]]
 origin = "example.com"
 file = "zones/example.com.zone"
-dnssec = { keys = "/etc/kitsunedns/keys", nsec3 = true }
+dnssec = { keys = "/var/lib/kitsunedns/keys", nsec3 = true }
 ```
 
 The first start creates a key-signing key and a zone-signing key (back them up: they are private) and logs the DS record to publish at your registrar. kitsunedns re-signs the zone when the file changes on `SIGHUP`, and on its own halfway through the signature validity (14 days by default), bumping the serial and notifying secondaries each time.
@@ -126,7 +126,7 @@ Set `server.metrics_listen = "127.0.0.1:9153"` to expose Prometheus metrics at `
 
 - **Binaries**: every `v*` tag publishes builds for Linux (x86_64, aarch64), macOS (Apple silicon, Intel) and Windows on the Releases page.
 - **Docker**: `docker run -p 53:2053/udp -p 53:2053/tcp ghcr.io/hilthontt/kitsunedns`. Mount your own `/etc/kitsunedns` to change the config.
-- **systemd**: [`contrib/systemd/kitsunedns.service`](contrib/systemd/kitsunedns.service) binds port 53 through a capability rather than root, and enables systemd's sandboxing.
+- **systemd**: [`contrib/systemd/kitsunedns.service`](contrib/systemd/kitsunedns.service) binds port 53 through a capability rather than root, and enables systemd's sandboxing. Its only writable directory is `/var/lib/kitsunedns`: keep signing keys and secondary zone copies there.
 
 ## Project layout
 

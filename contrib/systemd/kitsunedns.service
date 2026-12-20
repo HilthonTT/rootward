@@ -10,6 +10,13 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 Environment=RUST_LOG=info
 
+# The one writable place: /var/lib/kitsunedns, for online-signing keys and
+# serials and for saved copies of secondary zones. Point dnssec.keys and
+# secondary zone files there. With DynamicUser, a TLS key must be readable by
+# the service: copy it there too, or pass it in with LoadCredential=.
+StateDirectory=kitsunedns
+StateDirectoryMode=0700
+
 # Bind port 53 without running as root.
 DynamicUser=yes
 AmbientCapabilities=CAP_NET_BIND_SERVICE
