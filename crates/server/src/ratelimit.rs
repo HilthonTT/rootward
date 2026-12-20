@@ -18,7 +18,7 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use imperialdns_proto::{Message, Rcode, RecordType};
+use kitsunedns_proto::{Message, Rcode, RecordType};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RateLimitConfig {
@@ -251,7 +251,7 @@ pub fn slipped(resp: &Message) -> Message {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use imperialdns_proto::{RData, Record};
+    use kitsunedns_proto::{RData, Record};
 
     use super::*;
 

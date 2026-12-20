@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
-- The project is renamed from *oakdns* to **imperialdns**, with a new logo and banner. This renames the binary, the crates (`imperialdns-proto`, `imperialdns-resolver`, `imperialdns-server`), the sample config (`config/imperialdns.toml`), the `IMPERIALDNS_CONFIG` environment variable, the systemd unit, the Docker image and the Prometheus metric prefix (`imperialdns_`).
+- The project is renamed from *oakdns* to **kitsune-dns** (`kitsunedns` in code and commands), with a new logo and banner. This renames the binary, the crates (`kitsunedns-proto`, `kitsunedns-resolver`, `kitsunedns-server`), the sample config (`config/kitsunedns.toml`), the `KITSUNEDNS_CONFIG` environment variable, the systemd unit, the Docker image and the Prometheus metric prefix (`kitsunedns_`).
 
 ### Added
 - DNS-over-TLS (RFC 7858), DNS-over-HTTPS (RFC 8484) and DNS-over-QUIC (RFC 9250) listeners, sharing one certificate that `SIGHUP` reloads.
@@ -29,7 +29,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - `ResolverConfig::forwarders` is a list of `Upstream`s (address and protocol). `SocketAddr` converts with `.into()`.
-- Upstream servers are chosen by smoothed round-trip time instead of at random. Servers that keep failing are held back with exponential backoff, and when a server is slow to answer the next one is asked in parallel (at most three at once). The `imperialdns_upstream_hedged_queries_total` metric counts those parallel queries.
+- Upstream servers are chosen by smoothed round-trip time instead of at random. Servers that keep failing are held back with exponential backoff, and when a server is slow to answer the next one is asked in parallel (at most three at once). The `kitsunedns_upstream_hedged_queries_total` metric counts those parallel queries.
 - The answer cache is split into 16 independently locked shards that each evict their least recently used answer. Previously one lock covered the whole cache, and a full cache sorted every entry while holding it.
 - The delegation and zone-trust caches evict their least recently used entries when full instead of being emptied, so a flood of lookups in random zones can no longer flush them.
 

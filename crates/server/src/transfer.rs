@@ -4,10 +4,10 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use imperialdns_proto::message::MAX_MESSAGE_LEN;
-use imperialdns_proto::types::OPCODE_NOTIFY;
-use imperialdns_proto::{Error, Message, RData, Rcode, Record, RecordType, Result, name};
-use imperialdns_resolver::client::{self, QueryOptions};
+use kitsunedns_proto::message::MAX_MESSAGE_LEN;
+use kitsunedns_proto::types::OPCODE_NOTIFY;
+use kitsunedns_proto::{Error, Message, RData, Rcode, Record, RecordType, Result, name};
+use kitsunedns_resolver::client::{self, QueryOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout_at};

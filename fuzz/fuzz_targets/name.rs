@@ -2,7 +2,7 @@
 //! decode back to the same name.
 #![no_main]
 
-use imperialdns_proto::name;
+use kitsunedns_proto::name;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

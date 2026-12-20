@@ -121,63 +121,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
-name = "imperialdns-fuzz"
-version = "0.0.0"
-dependencies = [
- "imperialdns-proto",
- "imperialdns-server",
- "libfuzzer-sys",
- "tokio",
-]
-
-[[package]]
-name = "imperialdns-proto"
-version = "0.2.0"
-dependencies = [
- "data-encoding",
- "ring",
- "thiserror",
-]
-
-[[package]]
-name = "imperialdns-resolver"
-version = "0.2.0"
-dependencies = [
- "bytes",
- "imperialdns-proto",
- "http-body-util",
- "hyper",
- "hyper-util",
- "rand",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
-name = "imperialdns-server"
-version = "0.2.0"
-dependencies = [
- "bytes",
- "data-encoding",
- "imperialdns-proto",
- "imperialdns-resolver",
- "http-body-util",
- "hyper",
- "hyper-util",
- "quinn",
- "rand",
- "rustls",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -390,6 +333,63 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "kitsunedns-fuzz"
+version = "0.0.0"
+dependencies = [
+ "kitsunedns-proto",
+ "kitsunedns-server",
+ "libfuzzer-sys",
+ "tokio",
+]
+
+[[package]]
+name = "kitsunedns-proto"
+version = "0.2.0"
+dependencies = [
+ "data-encoding",
+ "ring",
+ "thiserror",
+]
+
+[[package]]
+name = "kitsunedns-resolver"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "kitsunedns-proto",
+ "rand",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
+name = "kitsunedns-server"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "kitsunedns-proto",
+ "kitsunedns-resolver",
+ "quinn",
+ "rand",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]

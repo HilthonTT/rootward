@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 
-use imperialdns_proto::dnssec::Security;
-use imperialdns_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD, peek_header};
-use imperialdns_proto::time::serial_le;
-use imperialdns_proto::types::{CLASS_IN, OPCODE_NOTIFY, OPCODE_QUERY};
-use imperialdns_proto::{
+use kitsunedns_proto::dnssec::Security;
+use kitsunedns_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD, peek_header};
+use kitsunedns_proto::time::serial_le;
+use kitsunedns_proto::types::{CLASS_IN, OPCODE_NOTIFY, OPCODE_QUERY};
+use kitsunedns_proto::{
     Edns, ExtendedError, Header, Message, RData, Rcode, Record, RecordType, name,
 };
-use imperialdns_resolver::Resolver;
+use kitsunedns_resolver::Resolver;
 
 use crate::acl::Acl;
 use crate::authority::{Zone, ZoneSet};

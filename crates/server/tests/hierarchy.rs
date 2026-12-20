@@ -18,13 +18,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperialdns_proto::dnssec::sign::{Denial, SigningKey, sign_zone_with};
-use imperialdns_proto::dnssec::{Security, now};
-use imperialdns_proto::message::MAX_MESSAGE_LEN;
-use imperialdns_proto::{Edns, ExtendedError, Message, RData, Rcode, Record, RecordType, zonefile};
-use imperialdns_resolver::Answer;
-use imperialdns_resolver::{Resolver, ResolverConfig};
-use imperialdns_server::{Acl, Handler, Server, ServerConfig, Zone, ZoneSet};
+use kitsunedns_proto::dnssec::sign::{Denial, SigningKey, sign_zone_with};
+use kitsunedns_proto::dnssec::{Security, now};
+use kitsunedns_proto::message::MAX_MESSAGE_LEN;
+use kitsunedns_proto::{Edns, ExtendedError, Message, RData, Rcode, Record, RecordType, zonefile};
+use kitsunedns_resolver::Answer;
+use kitsunedns_resolver::{Resolver, ResolverConfig};
+use kitsunedns_server::{Acl, Handler, Server, ServerConfig, Zone, ZoneSet};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 
@@ -184,12 +184,9 @@ async fn serve_proof_stripper(addr: SocketAddr, upstream: SocketAddr) {
             let Ok(query) = Message::from_bytes(&buf[..len]) else {
                 continue;
             };
-            let Ok(mut resp) = imperialdns_resolver::client::udp_exchange(
-                upstream,
-                &query,
-                Duration::from_secs(1),
-            )
-            .await
+            let Ok(mut resp) =
+                kitsunedns_resolver::client::udp_exchange(upstream, &query, Duration::from_secs(1))
+                    .await
             else {
                 continue;
             };
@@ -230,7 +227,7 @@ async fn serve_logging_proxy(
             seen.lock().unwrap().push((q.name.clone(), q.qtype));
             let socket = socket.clone();
             tokio::spawn(async move {
-                if let Ok(resp) = imperialdns_resolver::client::udp_exchange(
+                if let Ok(resp) = kitsunedns_resolver::client::udp_exchange(
                     upstream,
                     &query,
                     Duration::from_secs(1),
@@ -252,7 +249,7 @@ struct World {
     recursive: SocketAddr,
     example_server: SocketAddr,
     port: u16,
-    root_anchor: imperialdns_proto::rdata::Ds,
+    root_anchor: kitsunedns_proto::rdata::Ds,
 }
 
 async fn build_world() -> World {

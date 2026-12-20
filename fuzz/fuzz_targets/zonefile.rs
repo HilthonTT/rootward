@@ -2,7 +2,7 @@
 //! presentation format, and that text must parse back to the same record.
 #![no_main]
 
-use imperialdns_proto::zonefile;
+use kitsunedns_proto::zonefile;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

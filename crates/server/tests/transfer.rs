@@ -5,10 +5,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperialdns_proto::{RData, Rcode, RecordType};
-use imperialdns_resolver::client::{self, QueryOptions};
-use imperialdns_server::transfer;
-use imperialdns_server::{
+use kitsunedns_proto::{RData, Rcode, RecordType};
+use kitsunedns_resolver::client::{self, QueryOptions};
+use kitsunedns_server::transfer;
+use kitsunedns_server::{
     Acl, Handler, Server, ServerConfig, ZoneConfig, ZoneManager, ZoneSource, load_zones,
 };
 
@@ -154,10 +154,10 @@ async fn transfers_are_access_controlled() {
         .await
         .unwrap();
     assert_eq!(resp.rcode(), Rcode::REFUSED);
-    let soa = imperialdns_proto::Record::new(
+    let soa = kitsunedns_proto::Record::new(
         "xfer.test",
         60,
-        RData::SOA(imperialdns_proto::rdata::Soa {
+        RData::SOA(kitsunedns_proto::rdata::Soa {
             mname: "ns.xfer.test".into(),
             rname: "host.xfer.test".into(),
             serial: 9,
@@ -190,10 +190,10 @@ async fn ixfr_from_current_serial_is_a_single_soa() {
     let (server, addr) = bind(handler_for(&configs)).await;
     tokio::spawn(server.run(std::future::pending()));
 
-    let soa = imperialdns_proto::Record::new(
+    let soa = kitsunedns_proto::Record::new(
         "xfer.test",
         60,
-        RData::SOA(imperialdns_proto::rdata::Soa {
+        RData::SOA(kitsunedns_proto::rdata::Soa {
             mname: "ns.xfer.test".into(),
             rname: "host.xfer.test".into(),
             serial: 2,
@@ -203,15 +203,15 @@ async fn ixfr_from_current_serial_is_a_single_soa() {
             minimum: 1,
         }),
     );
-    let mut msg = imperialdns_proto::Message::query(7, "xfer.test", RecordType::IXFR, None);
+    let mut msg = kitsunedns_proto::Message::query(7, "xfer.test", RecordType::IXFR, None);
     msg.authorities.push(soa.clone());
     let resp = client::tcp_exchange(addr, &msg, Duration::from_secs(2))
         .await
         .unwrap();
     assert_eq!(resp.answers.len(), 1, "up to date: SOA only");
 
-    msg.authorities[0] = imperialdns_proto::Record {
-        rdata: RData::SOA(imperialdns_proto::rdata::Soa {
+    msg.authorities[0] = kitsunedns_proto::Record {
+        rdata: RData::SOA(kitsunedns_proto::rdata::Soa {
             serial: 1,
             ..match soa.rdata {
                 RData::SOA(s) => s,

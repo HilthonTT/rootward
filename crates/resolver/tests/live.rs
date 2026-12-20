@@ -1,9 +1,9 @@
 //! Resolution against the real internet. Run with:
-//! `cargo test -p imperialdns-resolver --test live -- --ignored --nocapture`
+//! `cargo test -p kitsunedns-resolver --test live -- --ignored --nocapture`
 
-use imperialdns_proto::dnssec::Security;
-use imperialdns_proto::{Rcode, RecordType};
-use imperialdns_resolver::{Resolver, ResolverConfig, Upstream};
+use kitsunedns_proto::dnssec::Security;
+use kitsunedns_proto::{Rcode, RecordType};
+use kitsunedns_resolver::{Resolver, ResolverConfig, Upstream};
 
 async fn check(r: &Resolver, name: &str, qtype: RecordType) -> (Rcode, Security, usize) {
     let a = r

@@ -4,11 +4,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperialdns_proto::dnssec::sign::{Denial, sign_zone_with};
-use imperialdns_proto::dnssec::{now, verify};
-use imperialdns_proto::{Record, RecordType, zonefile};
-use imperialdns_server::signing::{self, SigningConfig};
-use imperialdns_server::{
+use kitsunedns_proto::dnssec::sign::{Denial, sign_zone_with};
+use kitsunedns_proto::dnssec::{now, verify};
+use kitsunedns_proto::{Record, RecordType, zonefile};
+use kitsunedns_server::signing::{self, SigningConfig};
+use kitsunedns_server::{
     Acl, Handler, Zone, ZoneConfig, ZoneManager, ZoneSet, ZoneSource, load_zones,
 };
 

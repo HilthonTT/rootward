@@ -1,4 +1,4 @@
-# imperialdns configuration. Every key is optional; defaults are shown.
+# kitsunedns configuration. Every key is optional; defaults are shown.
 
 [server]
 # UDP and TCP are both served on each address.
@@ -39,7 +39,7 @@ allow = ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/1
 forwarders = []
 # Extra CA certificates (PEM) to trust for encrypted forwarders, on top of the
 # system's. Useful for a resolver with a private certificate.
-# forwarder_ca_file = "/etc/imperialdns/forwarder-ca.pem"
+# forwarder_ca_file = "/etc/kitsunedns/forwarder-ca.pem"
 dnssec_validation = true
 # Answer NXDOMAIN/NODATA from validated NSEC/NSEC3 records already in the
 # cache (RFC 8198), saving upstream queries. Needs dnssec_validation.
@@ -87,7 +87,7 @@ allow_transfer = ["127.0.0.1"]
 # Secondaries to NOTIFY when the zone changes (on reload).
 notify = []
 # Sign the zone online with DNSSEC. Keys are created in `keys` if missing
-# (back them up; publish the DS that `imperialdns sign-zone` prints for them).
+# (back them up; publish the DS that `kitsunedns sign-zone` prints for them).
 # Signatures are refreshed when half of validity_days has passed, and
 # content changes on reload bump the SOA serial automatically.
 # dnssec = { keys = "keys", validity_days = 14, nsec3 = true, opt_out = false }

@@ -1,4 +1,4 @@
-# Contributing to imperialdns
+# Contributing to kitsunedns
 
 Thanks for helping! Bug reports, fixes, tests and documentation are all welcome.
 
@@ -26,7 +26,7 @@ You need Rust 1.88 or newer. The full integration suite runs on Linux. On macOS 
 - No `unsafe` (enforced by the workspace lints).
 - Never panic on network input. Return an error and let the server answer `FORMERR` or `SERVFAIL`.
 - Treat anything learned from upstream servers as untrusted. Keep the bailiwick and DNSSEC checks in the resolver path.
-- Keep names in normalized form (see `imperialdns_proto::name`) and compare them label-wise with the helpers there.
+- Keep names in normalized form (see `kitsunedns_proto::name`) and compare them label-wise with the helpers there.
 
 ## Reporting security issues
 

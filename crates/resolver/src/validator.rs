@@ -6,9 +6,9 @@
 
 use std::time::{Duration, Instant};
 
-use imperialdns_proto::dnssec::{Security, crypto, denial, now, verify};
-use imperialdns_proto::rdata::{Dnskey, Ds, Rrsig};
-use imperialdns_proto::{ExtendedError, RData, Rcode, Record, RecordType, name};
+use kitsunedns_proto::dnssec::{Security, crypto, denial, now, verify};
+use kitsunedns_proto::rdata::{Dnskey, Ds, Rrsig};
+use kitsunedns_proto::{ExtendedError, RData, Rcode, Record, RecordType, name};
 
 use crate::recursor::{Ctx, Resolver};
 

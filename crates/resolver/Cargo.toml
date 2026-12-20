@@ -1,6 +1,6 @@
 [package]
-name = "imperialdns-resolver"
-description = "Caching, DNSSEC-validating recursive resolver used by the imperialdns DNS server"
+name = "kitsunedns-resolver"
+description = "Caching, DNSSEC-validating recursive resolver used by the kitsunedns DNS server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ keywords = ["dns", "dnssec"]
 categories = ["network-programming"]
 
 [dependencies]
-imperialdns-proto.workspace = true
+kitsunedns-proto.workspace = true
 rand.workspace = true
 tokio.workspace = true
 tracing.workspace = true

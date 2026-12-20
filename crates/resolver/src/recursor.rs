@@ -7,9 +7,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use imperialdns_proto::dnssec::{Security, anchors};
-use imperialdns_proto::rdata::Ds;
-use imperialdns_proto::{
+use kitsunedns_proto::dnssec::{Security, anchors};
+use kitsunedns_proto::rdata::Ds;
+use kitsunedns_proto::{
     Error, ExtendedError, Message, RData, Rcode, Record, RecordType, Result, name,
 };
 use rand::seq::SliceRandom;

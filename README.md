@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
-    <img src="assets/brand/logo.svg" alt="imperialdns" width="480">
+    <img src="assets/brand/logo.svg" alt="kitsune-dns" width="480">
   </picture>
 </p>
 
@@ -24,7 +24,7 @@
 - **Cache poisoning defenses** besides DNSSEC: random query IDs and source ports, connected sockets, reply/question matching, bailiwick scrubbing of every upstream response, downgrade-resistant proofs of insecure delegations, and glue that is never served as an answer.
 - **Authoritative zones** from standard zone files: referrals with glue, wildcards, CNAME and DNAME, empty non-terminals, negative answers with SOA, and DNSSEC records for signed zones.
 - **Primary and secondary** roles: AXFR and IXFR out (RFC 5936, 1995), per-zone transfer ACLs, NOTIFY sent and received (RFC 1996), and secondaries that follow the SOA refresh/retry/expire timers and survive restarts from a local copy.
-- **Zone signing**: online signing that re-signs zones before their signatures expire, or offline with `imperialdns sign-zone`. ECDSA P-256 keys, NSEC or NSEC3 (with opt-out) denial, and the DS record for your registrar.
+- **Zone signing**: online signing that re-signs zones before their signatures expire, or offline with `kitsunedns sign-zone`. ECDSA P-256 keys, NSEC or NSEC3 (with opt-out) denial, and the DS record for your registrar.
 - **Caching** with TTL decay, negative caching (RFC 2308), aggressive use of validated NSEC/NSEC3 records (RFC 8198), bounded size, short lifetimes for bogus data, and **query coalescing** so a burst of identical questions costs one upstream resolution. **Serve-stale** (RFC 8767) answers from expired data when upstream servers are down, and **prefetching** refreshes popular answers before they expire.
 - **Transports**: UDP and TCP on every listen address, plus **DNS-over-TLS** (RFC 7858), **DNS-over-HTTPS** (RFC 8484, HTTP/2 and HTTP/1.1) and **DNS-over-QUIC** (RFC 9250). EDNS(0), truncation with TCP fallback, and bounded concurrency so overload drops work instead of exhausting memory.
 - **Abuse resistance**: response rate limiting (RRL) with slip, and per-client query quotas, both by network prefix.
@@ -34,7 +34,7 @@
 
 ```sh
 cargo build --release
-./target/release/imperialdns --config config/imperialdns.toml
+./target/release/kitsunedns --config config/kitsunedns.toml
 ```
 
 In another terminal:
@@ -46,11 +46,11 @@ dig @127.0.0.1 -p 2053 dnssec-failed.org        # SERVFAIL: broken DNSSEC
 dig @127.0.0.1 -p 2053 dnssec-failed.org +cd    # answered anyway with checking disabled
 ```
 
-Without `--config`, imperialdns runs as a validating recursive resolver on `127.0.0.1:2053`.
+Without `--config`, kitsunedns runs as a validating recursive resolver on `127.0.0.1:2053`.
 
 ## Configuration
 
-All settings live in one TOML file. [`config/imperialdns.toml`](config/imperialdns.toml) documents every key with its default value. Run `imperialdns --config <file> --check` to validate a configuration and its zone files without starting the server.
+All settings live in one TOML file. [`config/kitsunedns.toml`](config/kitsunedns.toml) documents every key with its default value. Run `kitsunedns --config <file> --check` to validate a configuration and its zone files without starting the server.
 
 | Section | Purpose |
 | --- | --- |
@@ -61,7 +61,7 @@ All settings live in one TOML file. [`config/imperialdns.toml`](config/imperiald
 | `[rate_limit]` | Response rate limiting and per-client query quotas |
 | `[[zones]]` | Authoritative zones: primary (`file`, optional `dnssec`) or secondary (`primaries`), transfer ACL and NOTIFY targets |
 
-> **Never open recursion to the internet** (`allow = ["0.0.0.0/0"]`) on a public address. Open resolvers get abused for DDoS amplification, so imperialdns warns at startup if you do.
+> **Never open recursion to the internet** (`allow = ["0.0.0.0/0"]`) on a public address. Open resolvers get abused for DDoS amplification, so kitsunedns warns at startup if you do.
 
 Log verbosity follows `RUST_LOG` (for example `RUST_LOG=debug`). Logs go to stderr.
 
@@ -71,18 +71,18 @@ Write a standard zone file (see [`config/zones/example.internal.zone`](config/zo
 
 ### DNSSEC
 
-Let imperialdns sign the zone itself:
+Let kitsunedns sign the zone itself:
 
 ```toml
 [[zones]]
 origin = "example.com"
 file = "zones/example.com.zone"
-dnssec = { keys = "/etc/imperialdns/keys", nsec3 = true }
+dnssec = { keys = "/etc/kitsunedns/keys", nsec3 = true }
 ```
 
-The first start creates a key-signing key and a zone-signing key (back them up: they are private) and logs the DS record to publish at your registrar. imperialdns re-signs the zone when the file changes on `SIGHUP`, and on its own halfway through the signature validity (14 days by default), bumping the serial and notifying secondaries each time.
+The first start creates a key-signing key and a zone-signing key (back them up: they are private) and logs the DS record to publish at your registrar. kitsunedns re-signs the zone when the file changes on `SIGHUP`, and on its own halfway through the signature validity (14 days by default), bumping the serial and notifying secondaries each time.
 
-To sign offline instead, run `imperialdns sign-zone` (add `--nsec3` and `--opt-out` for NSEC3) and serve the signed output as a plain zone file. Then you have to re-sign on a schedule yourself.
+To sign offline instead, run `kitsunedns sign-zone` (add `--nsec3` and `--opt-out` for NSEC3) and serve the signed output as a plain zone file. Then you have to re-sign on a schedule yourself.
 
 ### Secondaries
 
@@ -98,7 +98,7 @@ notify = ["192.0.2.53"]
 [[zones]]
 origin = "example.com"
 primaries = ["198.51.100.1"]
-file = "/var/lib/imperialdns/example.com.zone"   # optional local copy
+file = "/var/lib/kitsunedns/example.com.zone"   # optional local copy
 ```
 
 ## Encrypted DNS
@@ -125,13 +125,13 @@ Set `server.metrics_listen = "127.0.0.1:9153"` to expose Prometheus metrics at `
 ## Deployment
 
 - **Binaries**: every `v*` tag publishes builds for Linux (x86_64, aarch64), macOS (Apple silicon, Intel) and Windows on the Releases page.
-- **Docker**: `docker run -p 53:2053/udp -p 53:2053/tcp ghcr.io/hilthontt/imperialdns`. Mount your own `/etc/imperialdns` to change the config.
-- **systemd**: [`contrib/systemd/imperialdns.service`](contrib/systemd/imperialdns.service) binds port 53 through a capability rather than root, and enables systemd's sandboxing.
+- **Docker**: `docker run -p 53:2053/udp -p 53:2053/tcp ghcr.io/hilthontt/kitsunedns`. Mount your own `/etc/kitsunedns` to change the config.
+- **systemd**: [`contrib/systemd/kitsunedns.service`](contrib/systemd/kitsunedns.service) binds port 53 through a capability rather than root, and enables systemd's sandboxing.
 
 ## Project layout
 
 ```text
-bin/              the `imperialdns` executable: CLI, config, signals
+bin/              the `kitsunedns` executable: CLI, config, signals
 crates/proto/     wire format, zone files, DNSSEC primitives and signer
 crates/resolver/  cache, aggressive NSEC cache, upstream client, iterative recursor,
                   chain-of-trust validator
@@ -148,7 +148,7 @@ contrib/          systemd unit
 
 ```sh
 cargo test --workspace                                         # unit + integration tests
-cargo test -p imperialdns-resolver --test live -- --ignored       # against the real internet
+cargo test -p kitsunedns-resolver --test live -- --ignored       # against the real internet
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 ```
@@ -169,7 +169,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 Known gaps:
 
 - Zone transfers are authorized by source address only. There is no TSIG (RFC 8945), so only allow transfers over networks you trust.
-- IXFR is answered with a full zone (allowed by RFC 1995). imperialdns doesn't keep zone history to send differences.
+- IXFR is answered with a full zone (allowed by RFC 1995). kitsunedns doesn't keep zone history to send differences.
 - No dynamic updates (RFC 2136), DNS cookies (RFC 7873) or catalog zones.
 - Online signing uses ECDSA P-256 and doesn't roll keys automatically.
 - TLS uses the `ring` crypto provider, which has no post-quantum key exchange.

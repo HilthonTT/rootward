@@ -1,6 +1,6 @@
 [package]
-name = "imperialdns-server"
-description = "Authoritative zones and UDP/TCP transports for the imperialdns DNS server"
+name = "kitsunedns-server"
+description = "Authoritative zones and UDP/TCP transports for the kitsunedns DNS server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,8 @@ keywords = ["dns", "dnssec"]
 categories = ["network-programming"]
 
 [dependencies]
-imperialdns-proto.workspace = true
-imperialdns-resolver.workspace = true
+kitsunedns-proto.workspace = true
+kitsunedns-resolver.workspace = true
 rand.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true

@@ -2,8 +2,8 @@
 //! again, and parsing that encoding must give the same message.
 #![no_main]
 
-use imperialdns_proto::Message;
-use imperialdns_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD};
+use kitsunedns_proto::Message;
+use kitsunedns_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

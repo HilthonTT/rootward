@@ -1,4 +1,4 @@
-//! DNS wire protocol and DNSSEC primitives for imperialdns.
+//! DNS wire protocol and DNSSEC primitives for kitsunedns.
 //!
 //! Names are kept in normalized presentation form throughout (see [`name`]).
 

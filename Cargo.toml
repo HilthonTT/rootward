@@ -13,9 +13,9 @@ repository = "https://github.com/HilthonTT/federation"
 authors = ["HilthonTT"]
 
 [workspace.dependencies]
-imperialdns-proto = { path = "crates/proto", version = "0.2.0" }
-imperialdns-resolver = { path = "crates/resolver", version = "0.2.0" }
-imperialdns-server = { path = "crates/server", version = "0.2.0" }
+kitsunedns-proto = { path = "crates/proto", version = "0.2.0" }
+kitsunedns-resolver = { path = "crates/resolver", version = "0.2.0" }
+kitsunedns-server = { path = "crates/server", version = "0.2.0" }
 
 clap = { version = "4.6.10", features = ["derive", "env"] }
 data-encoding = "2.11.1"

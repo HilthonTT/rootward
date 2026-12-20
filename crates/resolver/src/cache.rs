@@ -9,8 +9,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use imperialdns_proto::dnssec::Security;
-use imperialdns_proto::{ExtendedError, Rcode, Record, RecordType};
+use kitsunedns_proto::dnssec::Security;
+use kitsunedns_proto::{ExtendedError, Rcode, Record, RecordType};
 
 use crate::lru::Lru;
 
@@ -239,7 +239,7 @@ impl Cache {
         } else if matches!(answer.rcode, Rcode::NOERROR | Rcode::NXDOMAIN) {
             // RFC 2308: negative TTL is min(SOA TTL, SOA MINIMUM).
             let soa = answer.authorities.iter().find_map(|r| match &r.rdata {
-                imperialdns_proto::RData::SOA(s) => Some(r.ttl.min(s.minimum)),
+                kitsunedns_proto::RData::SOA(s) => Some(r.ttl.min(s.minimum)),
                 _ => None,
             })?;
             soa.min(self.config.max_negative_ttl)
@@ -259,8 +259,8 @@ impl Cache {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use imperialdns_proto::RData;
-    use imperialdns_proto::rdata::Soa;
+    use kitsunedns_proto::RData;
+    use kitsunedns_proto::rdata::Soa;
 
     use super::*;
 

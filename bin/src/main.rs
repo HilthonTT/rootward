@@ -1,4 +1,4 @@
-//! imperialdns: a concurrent, caching, DNSSEC-validating recursive resolver and
+//! kitsunedns: a concurrent, caching, DNSSEC-validating recursive resolver and
 //! authoritative DNS server.
 
 mod config;
@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use data_encoding::HEXLOWER_PERMISSIVE;
-use imperialdns_proto::dnssec::now;
-use imperialdns_proto::dnssec::sign::{Denial, sign_zone_with};
-use imperialdns_proto::{RData, Record, name, zonefile};
-use imperialdns_resolver::Resolver;
-use imperialdns_server::{
+use kitsunedns_proto::dnssec::now;
+use kitsunedns_proto::dnssec::sign::{Denial, sign_zone_with};
+use kitsunedns_proto::{RData, Record, name, zonefile};
+use kitsunedns_resolver::Resolver;
+use kitsunedns_server::{
     Acl, CertStore, Handler, RateLimiter, Server, Zone, ZoneManager, load_zones, signing,
 };
 
@@ -23,7 +23,7 @@ use crate::config::Config;
 #[command(version, about, long_about = None)]
 struct Cli {
     /// Configuration file (defaults are used when omitted).
-    #[arg(short, long, global = true, env = "IMPERIALDNS_CONFIG")]
+    #[arg(short, long, global = true, env = "KITSUNEDNS_CONFIG")]
     config: Option<PathBuf>,
 
     /// Validate the configuration and zone files, then exit.
@@ -259,9 +259,9 @@ fn sign_zone_command(
     Zone::new(&origin, signed.clone())?;
 
     let mut output = format!(
-        "; Signed by imperialdns {} on {} (valid {} days). Do not edit; re-sign instead.\n",
+        "; Signed by kitsunedns {} on {} (valid {} days). Do not edit; re-sign instead.\n",
         env!("CARGO_PKG_VERSION"),
-        imperialdns_proto::time::format_timestamp(now()),
+        kitsunedns_proto::time::format_timestamp(now()),
         validity_days
     );
     for rec in &signed {

@@ -499,74 +499,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "imperialdns"
-version = "0.2.0"
-dependencies = [
- "clap",
- "data-encoding",
- "imperialdns-proto",
- "imperialdns-resolver",
- "imperialdns-server",
- "rustls-pki-types",
- "serde",
- "tempfile",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "imperialdns-proto"
-version = "0.2.0"
-dependencies = [
- "data-encoding",
- "ring",
- "thiserror",
-]
-
-[[package]]
-name = "imperialdns-resolver"
-version = "0.2.0"
-dependencies = [
- "bytes",
- "http-body-util",
- "hyper",
- "hyper-util",
- "imperialdns-proto",
- "rand",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "imperialdns-server"
-version = "0.2.0"
-dependencies = [
- "bytes",
- "data-encoding",
- "http-body-util",
- "hyper",
- "hyper-util",
- "imperialdns-proto",
- "imperialdns-resolver",
- "quinn",
- "rand",
- "rcgen",
- "rustls",
- "rustls-pki-types",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -597,6 +529,74 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "kitsunedns"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "data-encoding",
+ "kitsunedns-proto",
+ "kitsunedns-resolver",
+ "kitsunedns-server",
+ "rustls-pki-types",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "kitsunedns-proto"
+version = "0.2.0"
+dependencies = [
+ "data-encoding",
+ "ring",
+ "thiserror",
+]
+
+[[package]]
+name = "kitsunedns-resolver"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "kitsunedns-proto",
+ "rand",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "kitsunedns-server"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "kitsunedns-proto",
+ "kitsunedns-resolver",
+ "quinn",
+ "rand",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]

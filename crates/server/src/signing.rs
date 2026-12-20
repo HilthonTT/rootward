@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use data_encoding::BASE64;
-use imperialdns_proto::dnssec::now;
-use imperialdns_proto::dnssec::sign::{Denial, SigningKey, sign_zone_with};
-use imperialdns_proto::time::serial_le;
-use imperialdns_proto::{RData, Record, RecordType};
+use kitsunedns_proto::dnssec::now;
+use kitsunedns_proto::dnssec::sign::{Denial, SigningKey, sign_zone_with};
+use kitsunedns_proto::time::serial_le;
+use kitsunedns_proto::{RData, Record, RecordType};
 
 #[derive(Clone, Debug)]
 pub struct SigningConfig {
@@ -101,12 +101,12 @@ pub fn zone_keys(dir: &Path, origin: &str) -> Result<(SigningKey, SigningKey), S
     let new_ksk = !ksk_path.exists();
     let ksk = load_or_create_key(&ksk_path, true)?;
     if new_ksk {
-        let ds = imperialdns_proto::Record::new(
+        let ds = kitsunedns_proto::Record::new(
             origin.to_string(),
             3600,
-            imperialdns_proto::RData::DS(ksk.ds(origin)),
+            kitsunedns_proto::RData::DS(ksk.ds(origin)),
         );
-        tracing::warn!(zone = %imperialdns_proto::name::fqdn(origin), ds = %ds, "new key-signing key: publish this DS record in the parent zone");
+        tracing::warn!(zone = %kitsunedns_proto::name::fqdn(origin), ds = %ds, "new key-signing key: publish this DS record in the parent zone");
     }
     Ok((ksk, load_or_create_key(&zsk_path, false)?))
 }

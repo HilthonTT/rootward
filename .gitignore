@@ -23,6 +23,6 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# DNSSEC private keys created by `imperialdns sign-zone`
+# DNSSEC private keys created by `kitsunedns sign-zone`
 keys/
 *.pk8
