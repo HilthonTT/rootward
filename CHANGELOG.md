@@ -26,17 +26,27 @@ All notable changes to this project are documented here. The format follows
 - Prefetching: a cached answer that is asked for in the last tenth of its lifetime is refreshed in the background (`cache.prefetch`, on by default). Library users enable it by creating the resolver with `Resolver::into_shared`.
 - Extended DNS Errors (RFC 8914) on SERVFAIL and REFUSED responses to EDNS clients: which DNSSEC check failed (for example *DNSKEY Missing*, *RRSIGs Missing*, *NSEC Missing*, *Signature Expired*), *No Reachable Authority* when no upstream server answered, and *Prohibited* when recursion isn't allowed.
 - Fuzz targets (`fuzz/`) for the message parser, zone file parser, names and the request handler, with a smoke run in CI.
+- `SIGHUP` re-reads the configuration file: zones are added, removed or restarted with new settings, and `recursion.allow` and `[rate_limit]` change at once. Changes to other sections are logged and apply after a restart. If anything fails to load, the previous configuration stays.
+- A per-client connection limit, `server.max_connections_per_client` (64 by default), shared by TCP, DoT, DoH and DoQ.
+- Criterion benchmarks (`cargo bench`) for the wire format, zone file parsing, the answer cache and the request handler.
 
 ### Changed
 - `ResolverConfig::forwarders` is a list of `Upstream`s (address and protocol). `SocketAddr` converts with `.into()`.
 - Upstream servers are chosen by smoothed round-trip time instead of at random. Servers that keep failing are held back with exponential backoff, and when a server is slow to answer the next one is asked in parallel (at most three at once). The `kitsunedns_upstream_hedged_queries_total` metric counts those parallel queries.
 - The answer cache is split into 16 independently locked shards that each evict their least recently used answer. Previously one lock covered the whole cache, and a full cache sorted every entry while holding it.
 - The delegation and zone-trust caches evict their least recently used entries when full instead of being emptied, so a flood of lookups in random zones can no longer flush them.
+- Queries on one TCP or DoT connection are answered concurrently (up to 32 at once), each as soon as it is ready, so a slow recursive lookup no longer delays the answers behind it.
+- Shutting down stops accepting queries and finishes those in progress, for up to 5 seconds, before exiting. Previously they were cut off.
+- The README is shorter; the details moved to `docs/`, which release archives now include.
 
 ### Fixed
 - NSEC and NSEC3 type bitmaps whose windows are repeated or out of order are rejected as malformed (RFC 4034 section 4.1.2). Found by fuzzing.
 - The validator now checks the "no closer match" proof for wildcard-expanded answers and wildcard NODATA responses, and accepts CNAMEs synthesized from a validated DNAME.
 - Authoritative NODATA answers for DS at an NSEC3 opt-out delegation include the closest-encloser proof.
+- Responses spell the question name the way the client did. Names were lowercased, which breaks clients that randomize capitalization to detect spoofing (DNS 0x20).
+- UDP replies leave from the address the query was sent to. On a wildcard listener (`0.0.0.0`, `[::]`) of a host with several addresses, they could leave from another address, and clients drop those.
+- New DNSSEC private keys are created readable only by their owner. They used to be written first and restricted afterwards, and an existing key file is never overwritten.
+- The systemd unit gives the service a writable `/var/lib/kitsunedns` (`StateDirectory=`). Its read-only file system kept online signing from creating keys and secondaries from saving their zone copies.
 
 ## [0.2.0] - 2026-12-16
 
