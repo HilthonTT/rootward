@@ -1,44 +1,31 @@
-"""Generate imperialdns's brand art: logo, mark and README banner.
+"""Generate the project's brand art: logo, mark and README banner.
 
-The look is a subdued woven unit patch, all in greys: a round patch with a merrowed edge
-and a stitched rim lettered IMPERIUM NOMINUM ("the empire of names") over IMPERIAL DNS.
-A tall shield, pointed at both ends, breaks out through the rim and splits the lettering;
-it holds a temple front (pediment, four columns, steps), the authority names come from.
-The wordmark is widely tracked condensed capitals; the logo and the banner both set the
-patch beside the wordmark on a dark woven plate with a stitched border.
+The mark is two shapes: a ring and a dot. Together they are a Q, for query, whose tail is the
+root dot that ends every domain name. The wordmark is plain lowercase beside it.
 
-The letters are real glyph outlines from Oswald Bold, so the SVGs need no fonts to display.
-Oswald is under the SIL Open Font License and is not stored in the repo. Only the Python
+The letters are real glyph outlines from Outfit SemiBold, so the SVGs need no fonts to display.
+Outfit is under the SIL Open Font License and is not stored in the repo. Only the Python
 standard library is used, so the font must be a static TrueType file; Google Fonts serves
-one through its CSS API (https://fonts.googleapis.com/css2?family=Oswald:wght@700 lists
+one through its CSS API (https://fonts.googleapis.com/css2?family=Outfit:wght@600 lists
 the .ttf):
 
-    python scripts/brand.py --caps Oswald-Bold.ttf --png
+    python scripts/brand.py --font Outfit-SemiBold.ttf --png
 
-``--png`` also renders PNGs through a headless Chromium-family browser
-(``--browser``, e.g. Chrome or Edge; on WSL a Windows ``msedge.exe`` works).
-ImageMagick's SVG renderer drops gradients, patterns, filters and clips, so it is not used.
-The banner PNG is then compressed with pngquant and optipng when they are installed.
+``--name`` sets the wordmark. ``--png`` also renders PNGs through a headless Chromium-family
+browser (``--browser``, e.g. Chrome or Edge; on WSL a Windows ``msedge.exe`` works), then
+compresses them with pngquant and optipng when they are installed.
 """
 
 from __future__ import annotations
 
 import argparse
 import math
-import re
 import shutil
 import struct
 import subprocess
 from pathlib import Path
 
-# Charcoal cloth and grey thread, nothing else.
-INK = "#0a0a0b"
-EDGE = "#1c1d1e"
-RIM = "#343536"
-BODY, BODY_DEEP = "#2a2b2c", "#1a1b1c"
-THREAD, THREAD_LIGHT, THREAD_DIM = "#a9aba7", "#c9cbc6", "#6c6e6b"
-TITLE = "imperialdns: imperium nominum, the empire of names"
-
+INK, PAPER, EMBER = "#17181a", "#f4f4f2", "#ff6a2b"
 
 # ---- glyph outlines --------------------------------------------------------------
 class Glyphs:
@@ -246,220 +233,91 @@ def span(glyphs: list[dict]) -> tuple[float, float, float, float]:
     )
 
 
-def cap_height(font: Glyphs, size: float) -> float:
-    """Height of a capital H at ``size``, measured from the outline."""
-    _, y0, _, y1 = font.run("H", size, 0, 0)[0]["box"]
-    return y1 - y0
-
-
-def svg(w: float, h: float, body: str, title: str = "imperialdns") -> str:
+def svg(w: float, h: float, body: str, title: str) -> str:
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0f} {h:.0f}" '
         f'width="{w:.0f}" height="{h:.0f}" role="img" aria-label="{title}">\n{body}\n</svg>\n'
     )
 
 
-# ---- shared paint ----------------------------------------------------------------
-def defs(p: str) -> str:
-    """Woven texture for a patch: fine diagonal threads, fabric grain and a soft sheen.
-    Ids are prefixed by ``p`` so several patches can share one document."""
-    return (
-        "<defs>"
-        f'<pattern id="{p}weave" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">'
-        f'<rect width="6" height="3" fill="#ffffff" fill-opacity="0.035"/></pattern>'
-        f'<pattern id="{p}twill" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-55)">'
-        f'<rect width="5" height="1.6" fill="#000000" fill-opacity="0.22"/></pattern>'
-        f'<filter id="{p}grain" x="0" y="0" width="100%" height="100%">'
-        '<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4"/>'
-        '<feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.16 0"/>'
-        '<feComposite in2="SourceGraphic" operator="in"/>'
-        "</filter>"
-        f'<radialGradient id="{p}sheen" cx="0.4" cy="0.32" r="0.75">'
-        '<stop offset="0" stop-color="#ffffff" stop-opacity="0.09"/>'
-        '<stop offset="0.7" stop-color="#ffffff" stop-opacity="0"/>'
-        '<stop offset="1" stop-color="#000000" stop-opacity="0.25"/></radialGradient>'
-        "</defs>"
+# ---- the mark --------------------------------------------------------------------
+# On a 100-unit box: a ring, and a dot on its lower right. The ring is cut back around the dot
+# by an even gap, so the two shapes never touch and stay distinct at 16 pixels.
+CENTRE = 50.0
+OUTER, INNER = 50.0, 30.0
+DOT, GAP = 16.0, 7.5
+DOT_AT = 83.0  # the dot's centre, on both axes
+
+
+def _cut(r: float) -> tuple[float, float]:
+    """Where the gap's edge crosses a circle of radius ``r`` around the ring's centre: the distance
+    along the line to the dot, and the distance to either side of it."""
+    d = math.hypot(DOT_AT - CENTRE, DOT_AT - CENTRE)
+    along = (d * d + r * r - (DOT + GAP) ** 2) / (2 * d)
+    return along, math.sqrt(r * r - along * along)
+
+
+def symbol(ring: str, dot: str) -> str:
+    """The mark in a 100 x 100 box."""
+
+    def at(r: float, side: int) -> str:
+        along, across = _cut(r)
+        k = math.sqrt(0.5)
+        return f"{CENTRE + k * (along - side * across):.2f} {CENTRE + k * (along + side * across):.2f}"
+
+    bite = DOT + GAP
+    d = (
+        f"M{at(OUTER, 1)} A{OUTER:g} {OUTER:g} 0 1 1 {at(OUTER, -1)} "
+        f"A{bite:g} {bite:g} 0 0 0 {at(INNER, -1)} "
+        f"A{INNER:g} {INNER:g} 0 1 0 {at(INNER, 1)} "
+        f"A{bite:g} {bite:g} 0 0 0 {at(OUTER, 1)} Z"
     )
+    return f'<path d="{d}" fill="{ring}"/><circle cx="{DOT_AT:g}" cy="{DOT_AT:g}" r="{DOT:g}" fill="{dot}"/>'
 
 
-def stitched(d: str, fill: str, *, edge: float = 3) -> str:
-    """A filled shape with twill on its thread and a dark edge, as satin stitch looks."""
-    return (
-        f'<path d="{d}" fill="{fill}" stroke="{INK}" stroke-opacity="0.55" stroke-width="{edge}" stroke-linejoin="round" paint-order="stroke"/>'
-    )
-
-
-def arc_text(font: Glyphs, text: str, size: float, cx: float, cy: float, r: float, *, top: bool,
-             at: float, tracking: float) -> str:
-    """Capitals around a circle, centred on the angle ``at`` (degrees clockwise from the top).
-    Top text reads clockwise with its baseline on ``r``; bottom text reads left to right with
-    its cap tops on ``r``. Returns path data, one subpath per letter, already placed."""
-    glyphs = font.run(text, size, 0, 0, tracking)
-    x0, _, x1, _ = span(glyphs)
-    mid = (x0 + x1) / 2
-    out = []
-    for g in glyphs:
-        if top:
-            a = at + math.degrees((g["cx"] - mid) / r)
-            dy = -r
-        else:
-            rb = r + cap_height(font, size)
-            a = at + math.degrees((mid - g["cx"]) / rb)
-            dy = rb
-        t = math.radians(a)
-        cos, sin = math.cos(t), math.sin(t)
-        # Rotate each outline point about the centre rather than nesting transforms, so the
-        # letters can be drawn as one stitched path.
-        def place(m: re.Match) -> str:
-            x, y = float(m.group(1)) - g["cx"], float(m.group(2)) + dy
-            return f"{cx + x * cos - y * sin:.1f} {cy + x * sin + y * cos:.1f}"
-
-        out.append(re.sub(r"(-?\d+\.?\d*) (-?\d+\.?\d*)", place, g["d"]))
-    return " ".join(out)
-
-
-# ---- the patch ---------------------------------------------------------------------
-# The device, on a 512 grid centred at (256, 256): a tall shield, pointed at both ends, that
-# breaks out through the rim at top and bottom and splits the lettering, holding a temple
-# front (pediment, four columns, steps): the authority the names come from.
-SHIELD = "M256 52 L382 178 L382 292 Q382 386 256 462 Q130 386 130 292 L130 178 Z"
-
-
-def temple() -> str:
-    pediment = "M170 196 L256 146 L342 196 Z"
-    tympanum = "M196 188 L256 160 L316 188 Z"
-    entablature = "M168 202 H344 V224 H168 Z"
-    columns = " ".join(
-        f"M{x - 13} 232 H{x + 13} V240 H{x + 9} V318 H{x + 13} V326 H{x - 13} V318 H{x - 9} V240 H{x - 13} Z"
-        for x in (190, 234, 278, 322)
-    )
-    steps = "M172 332 H340 V343 H172 Z M164 349 H348 V360 H164 Z M156 366 H356 V376 H156 Z"
-    flutes = " ".join(f"M{x + o} 244 V314" for x in (190, 234, 278, 322) for o in (-3, 3))
-    return (
-        stitched(pediment, THREAD)
-        + f'<path d="{tympanum}" fill="{BODY}"/>'
-        + f'<circle cx="256" cy="178" r="7" fill="{THREAD}"/>'
-        + stitched(entablature, THREAD)
-        + f'<path d="M176 213 H336" stroke="{THREAD_DIM}" stroke-width="3" stroke-dasharray="6 5"/>'
-        + stitched(columns, THREAD)
-        + f'<path d="{flutes}" stroke="{THREAD_DIM}" stroke-width="2"/>'
-        + stitched(steps, THREAD)
-    )
-
-
-def patch(caps: Glyphs, p: str, *, rim: bool = True) -> str:
-    """The round patch on a 512 grid. ``rim=False`` leaves out the lettering (small sizes)."""
-    c = 256
-    parts = [
-        defs(p),
-        f'<circle cx="{c}" cy="{c + 7}" r="248" fill="{INK}" fill-opacity="0.5"/>',  # drop shadow
-        f'<circle cx="{c}" cy="{c}" r="248" fill="{EDGE}"/>',  # merrowed border
-        f'<circle cx="{c}" cy="{c}" r="248" fill="url(#{p}twill)"/>',
-        f'<circle cx="{c}" cy="{c}" r="238" fill="{RIM}"/>',
-        f'<circle cx="{c}" cy="{c}" r="238" fill="url(#{p}weave)"/>',
-        f'<circle cx="{c}" cy="{c}" r="230" fill="none" stroke="{THREAD_DIM}" stroke-width="2.5" stroke-dasharray="7 5"/>',
-        f'<circle cx="{c}" cy="{c}" r="176" fill="{BODY}"/>',
-        f'<circle cx="{c}" cy="{c}" r="176" fill="url(#{p}weave)"/>',
-        f'<circle cx="{c}" cy="{c}" r="176" fill="none" stroke="{THREAD}" stroke-width="5"/>',
-        f'<circle cx="{c}" cy="{c}" r="166" fill="none" stroke="{THREAD_DIM}" stroke-width="2"/>',
-    ]
-    if rim:
-        size = 29 / cap_height(caps, 1)
-        track = size * 0.16
-        d = " ".join(
-            (
-                arc_text(caps, "IMPERIUM", size, c, c, 191, top=True, at=-50, tracking=track),
-                arc_text(caps, "NOMINUM", size, c, c, 191, top=True, at=50, tracking=track),
-                arc_text(caps, "IMPERIAL", size, c, c, 187, top=False, at=48, tracking=track),
-                arc_text(caps, "DNS", size, c, c, 187, top=False, at=-46, tracking=track * 2),
-            )
-        )
-        parts.append(stitched(d, THREAD, edge=2.5))
-        parts.append(f'<path d="{d}" fill="url(#{p}twill)"/>')
-    # The shield: dark field, a broad outer band and a thin inner line, as on a woven patch.
-    k = 1.0 if rim else 1.06
-    parts += [
-        f'<g transform="translate({c} {c}) scale({k}) translate({-c} {-c})">',
-        f'<path d="{SHIELD}" fill="{BODY_DEEP}" stroke="{INK}" stroke-opacity="0.6" stroke-width="26" stroke-linejoin="round" paint-order="stroke"/>',
-        f'<path d="{SHIELD}" fill="url(#{p}weave)"/>',
-        f'<path d="{SHIELD}" fill="none" stroke="{THREAD}" stroke-width="13" stroke-linejoin="round"/>',
-        f'<path d="{SHIELD}" fill="none" stroke="url(#{p}twill)" stroke-width="13" stroke-linejoin="round"/>',
-        f'<path d="{SHIELD}" fill="none" stroke="{THREAD_DIM}" stroke-width="3" stroke-linejoin="round" '
-        f'transform="translate({c} 266) scale(0.84) translate({-c} -266)"/>',
-        temple(),
-        "</g>",
-        f'<circle cx="{c}" cy="{c}" r="248" fill="#000000" filter="url(#{p}grain)"/>',
-        f'<circle cx="{c}" cy="{c}" r="248" fill="url(#{p}sheen)"/>',
-    ]
-    return "\n".join(parts)
-
-
-def mark(caps: Glyphs, flat: bool = False) -> str:
-    return svg(512, 512, patch(caps, "f" if flat else "m", rim=not flat))
-
-
-# ---- wordmark ------------------------------------------------------------------------
-def lettering(caps: Glyphs, x: float, y: float, h: float) -> tuple[str, float]:
-    """IMPERIAL DNS in widely tracked capitals at cap height ``h`` (baseline ``y``), a rule,
-    and the motto under it. Returns the SVG and its width."""
-    size = h / cap_height(caps, 1)
-    word = caps.run("IMPERIAL DNS", size, x, y, tracking=h * 0.28)
-    x1 = span(word)[2]
-    small = 0.2 * h
-    s_size = small / cap_height(caps, 1)
-    motto = caps.run("IMPERIUM NOMINUM", s_size, x, y + h * 0.6, tracking=small * 0.9)
-    rest = caps.run("RECURSIVE · AUTHORITATIVE · DNSSEC", s_size, x, y + h * 0.98, tracking=small * 0.55)
-    rule_y = y + h * 0.22
-    d = " ".join(g["d"] for g in word)
-    body = (
-        f'<path d="{d}" fill="{INK}" transform="translate({h * 0.025:.1f} {h * 0.04:.1f})" fill-opacity="0.7"/>'
-        f'<path d="{d}" fill="{THREAD_LIGHT}"/>'
-        f'<rect x="{x:.1f}" y="{rule_y:.1f}" width="{x1 - x:.1f}" height="{h * 0.025:.1f}" fill="{THREAD_DIM}"/>'
-        f'<path d="{" ".join(g["d"] for g in motto)}" fill="{THREAD}"/>'
-        f'<path d="{" ".join(g["d"] for g in rest)}" fill="{THREAD_DIM}"/>'
-    )
-    return body, max(x1, span(rest)[2]) - x
-
-
-def logo(caps: Glyphs) -> str:
-    """The patch beside the lettering, on a dark plate so it reads on light and dark pages."""
-    H, pad, m, gap = 400, 40, 340, 60
-    text, tw = lettering(caps, pad + m + gap, 0, 110)
-    W = pad + m + gap + tw + pad + 30
-    body = (
-        plate(W, H, "l", rx=34, inset=18)
-        + f'<g transform="translate({pad} {(H - m) / 2}) scale({m / 512})">{patch(caps, "lp")}</g>'
-        + f'<g transform="translate(0 {H / 2 + 20})">{text}</g>'
-    )
-    return svg(W, H, body, TITLE)
-
-
-# ---- banner --------------------------------------------------------------------------
-def plate(W: float, H: float, p: str, *, rx: float, inset: float) -> str:
-    """The dark woven plate the logo and the banner sit on, with a stitched inner border."""
-    return (
-        defs(p)
-        + f'<rect x="3" y="3" width="{W - 6:.0f}" height="{H - 6:.0f}" rx="{rx}" fill="{BODY_DEEP}" stroke="{RIM}" stroke-width="6"/>'
-        + f'<rect x="3" y="3" width="{W - 6:.0f}" height="{H - 6:.0f}" rx="{rx}" fill="url(#{p}weave)"/>'
-        + f'<rect x="{inset}" y="{inset}" width="{W - 2 * inset:.0f}" height="{H - 2 * inset:.0f}" rx="{rx - inset + 4}" '
-        f'fill="none" stroke="{THREAD_DIM}" stroke-opacity="0.6" stroke-width="{inset / 7:.1f}" stroke-dasharray="{inset / 2:.0f} {inset / 2.7:.0f}"/>'
-    )
-
-
-def banner(caps: Glyphs) -> str:
-    """README banner: the logo's layout, patch beside lettering on the woven plate, at 2400 x 1260."""
-    BW, BH = 2400, 1260
-    m, gap, margin = 820, 100, 150
-    text, tw = lettering(caps, 0, 0, 100)
-    k = (BW - 2 * margin - m - gap) / tw  # scale the lettering to fill the rest of the width
-    left = margin
+def mark(name: str) -> str:
+    """The icon: the mark on a dark tile, so it reads on any background."""
     return svg(
-        BW,
-        BH,
-        plate(BW, BH, "b", rx=110, inset=40)
-        + f'<g transform="translate({left:.0f} {(BH - m) / 2:.0f}) scale({m / 512:.4f})">{patch(caps, "bp")}</g>'
-        + f'<g transform="translate({left + m + gap:.0f} {BH / 2 + 20 * k:.0f}) scale({k:.4f})">{text}</g>',
-        TITLE,
+        512,
+        512,
+        f'<rect width="512" height="512" rx="116" fill="{INK}"/>'
+        f'<g transform="translate(81 81) scale(3.5)">{symbol(PAPER, EMBER)}</g>',
+        name,
+    )
+
+
+# ---- logo and banner -------------------------------------------------------------
+def lockup(font: Glyphs, name: str, colour: str) -> tuple[str, float]:
+    """The mark beside the wordmark, 100 units tall. Returns the SVG and its width."""
+    word = font.run(name, 104, 0, 0)
+    x0, _, x1, _ = span(word)
+    _, top, _, _ = span(font.run("x", 104, 0, 0))
+    shift, base = 130 - x0, 50 - top / 2  # x-height centred on the mark
+    d = " ".join(g["d"] for g in word)
+    return (
+        symbol(colour, EMBER) + f'<path transform="translate({shift:.1f} {base:.1f})" d="{d}" fill="{colour}"/>',
+        x1 + shift,
+    )
+
+
+def logo(font: Glyphs, name: str, colour: str) -> str:
+    """Transparent lockup; ``colour`` suits it to a light or a dark page."""
+    body, w = lockup(font, name, colour)
+    pad = 20
+    return svg(w + 2 * pad, 100 + 2 * pad, f'<g transform="translate({pad} {pad})">{body}</g>', name)
+
+
+def banner(font: Glyphs, name: str) -> str:
+    """Social preview: the lockup centred on a plain dark field, 2400 x 1260."""
+    w, h = 2400, 1260
+    body, lw = lockup(font, name, PAPER)
+    k = min(1600 / lw, 3.6)
+    return svg(
+        w,
+        h,
+        f'<rect width="{w}" height="{h}" fill="{INK}"/>'
+        f'<g transform="translate({(w - lw * k) / 2:.1f} {(h - 100 * k) / 2:.1f}) scale({k:.4f})">{body}</g>',
+        name,
     )
 
 
@@ -499,11 +357,7 @@ def render_png(svg_path: Path, png_path: Path, scale: float, browser: str) -> No
 
 
 def compress(png: Path) -> None:
-    """Shrink a PNG in place: pngquant to a 256-colour palette, then optipng.
-
-    The banner's gradients, glow and halftone make a large true-colour PNG; quantized
-    it is a fraction of the size and looks the same. Each tool is skipped if missing.
-    """
+    """Shrink a PNG in place with pngquant, then optipng. Each tool is skipped if missing."""
     if shutil.which("pngquant"):
         subprocess.run(
             ["pngquant", "--force", "--skip-if-larger", "--strip", "--quality=75-95", "--speed=1",
@@ -516,7 +370,8 @@ def compress(png: Path) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--caps", required=True, help="Oswald Bold TTF (static)")
+    ap.add_argument("--font", required=True, help="Outfit SemiBold TTF (static)")
+    ap.add_argument("--name", default="imperialdns", help="the wordmark")
     ap.add_argument("--out", default="assets/brand")
     ap.add_argument("--png", action="store_true", help="also render PNGs")
     ap.add_argument("--browser", default="chromium", help="Chrome, Edge or Chromium binary for --png")
@@ -524,20 +379,21 @@ def main() -> None:
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    caps = Glyphs(args.caps)
+    font = Glyphs(args.font)
 
     files = {
-        "logo.svg": logo(caps),
-        "mark.svg": mark(caps),
-        "mark-flat.svg": mark(caps, flat=True),
-        "banner.svg": banner(caps),
+        "logo.svg": logo(font, args.name, INK),
+        "logo-dark.svg": logo(font, args.name, PAPER),
+        "mark.svg": mark(args.name),
+        "banner.svg": banner(font, args.name),
     }
     for name, text in files.items():
         (out / name).write_text(text, "utf-8")
     if args.png:
-        for name, scale in (("logo", 2), ("mark", 2), ("banner", 1)):
-            render_png(out / f"{name}.svg", out / f"{name}.png", scale, args.browser)
-        compress(out / "banner.png")
+        for name, scale in (("logo", 2), ("logo-dark", 2), ("mark", 2), ("banner", 1)):
+            png = out / f"{name}.png"
+            render_png(out / f"{name}.svg", png, scale, args.browser)
+            compress(png)
     print("wrote", ", ".join(sorted(p.name for p in out.iterdir())))
 
 

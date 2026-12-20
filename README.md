@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/brand/logo.png" alt="imperialdns: imperium nominum, the empire of names" width="820">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
+    <img src="assets/brand/logo.svg" alt="imperialdns" width="480">
+  </picture>
 </p>
 
 <p align="center">
