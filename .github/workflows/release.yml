@@ -40,7 +40,7 @@ jobs:
           name="kitsunedns-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/kitsunedns" README.md LICENSE CHANGELOG.md "dist/$name/"
-          cp -r config contrib "dist/$name/"
+          cp -r config contrib docs "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
 
@@ -51,7 +51,7 @@ jobs:
           $name = "kitsunedns-$env:GITHUB_REF_NAME-${{ matrix.target }}"
           New-Item -ItemType Directory -Force "dist/$name" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/kitsunedns.exe", README.md, LICENSE, CHANGELOG.md "dist/$name/"
-          Copy-Item -Recurse config "dist/$name/"
+          Copy-Item -Recurse config, docs "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
           (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "dist/$name.zip.sha256"
 
