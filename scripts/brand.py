@@ -1,7 +1,7 @@
 """Generate the project's brand art: logo, mark and README banner.
 
-The mark is two shapes: a ring and a dot. Together they are a Q, for query, whose tail is the
-root dot that ends every domain name. The wordmark is plain lowercase beside it.
+The mark is a kitsune (fox) mask. The dot on its forehead is the root dot that ends every domain
+name. The wordmark is plain lowercase beside it.
 
 The letters are real glyph outlines from Outfit SemiBold, so the SVGs need no fonts to display.
 Outfit is under the SIL Open Font License and is not stored in the repo. Only the Python
@@ -241,38 +241,60 @@ def svg(w: float, h: float, body: str, title: str) -> str:
 
 
 # ---- the mark --------------------------------------------------------------------
-# On a 100-unit box: a ring, and a dot on its lower right. The ring is cut back around the dot
-# by an even gap, so the two shapes never touch and stay distinct at 16 pixels.
-CENTRE = 50.0
-OUTER, INNER = 50.0, 30.0
-DOT, GAP = 16.0, 7.5
-DOT_AT = 83.0  # the dot's centre, on both axes
+# A kitsune mask on a 100-unit box. Only the left half is written down, as cubic curves
+# (control, control, end) running from the top centre to the bottom centre; the right half is
+# its mirror image. The eyes are holes, so the page shows through them on any background.
+Curve = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+
+FACE_TOP = (50.0, 27.0)
+FACE: list[Curve] = [
+    ((44, 27), (38, 28), (33, 30)),  # brow, out to the ear
+    ((29, 18), (21, 7), (10, 1)),  # inner edge of the ear, up to its tip
+    ((4, 15), (2, 31), (5, 46)),  # outer edge of the ear, down to the cheek
+    ((8, 62), (19, 71), (31, 79)),  # cheek
+    ((38.5, 84), (38, 99), (50, 99)),  # muzzle, down to the chin
+]
+EYE = "M{0} 49 C{1} 48 {2} 52 {3} 61.5 C{4} 62.5 {5} 58.5 {0} 49 Z"
+EYE_X = (17, 27, 37, 42, 31, 21)
+EAR = "M{0} 13 C{1} 18 {2} 25 {3} 33 C{4} 35 {5} 39 {6} 43 C{7} 33 {8} 22 {0} 13 Z"
+EAR_X = (13.5, 19, 23.5, 26, 20, 15.5, 12, 10, 10.5)
+# Two brush strokes on each cheek.
+STROKES = (
+    ("M{0} 60.5 C{1} 65.5 {2} 68 {3} 68.5 C{4} 72 {5} 68.5 {0} 60.5 Z", (15.5, 20, 25, 33, 26, 18.5)),
+    ("M{0} 71.5 C{1} 74.5 {2} 76 {3} 76 C{4} 79.5 {5} 77.5 {0} 71.5 Z", (25, 28.5, 32.5, 38, 33.5, 28)),
+)
+DOT_Y, DOT = 43.0, 6.5  # the root dot, on the forehead
+NOSE = "M43.5 86 C46 84.5 54 84.5 56.5 86 C56 90 53 92.5 50 92.5 C47 92.5 44 90 43.5 86 Z"
 
 
-def _cut(r: float) -> tuple[float, float]:
-    """Where the gap's edge crosses a circle of radius ``r`` around the ring's centre: the distance
-    along the line to the dot, and the distance to either side of it."""
-    d = math.hypot(DOT_AT - CENTRE, DOT_AT - CENTRE)
-    along = (d * d + r * r - (DOT + GAP) ** 2) / (2 * d)
-    return along, math.sqrt(r * r - along * along)
+def _face() -> str:
+    """The mask's outline: the left half, then the same curves mirrored and run backwards."""
+
+    def pt(x: float, y: float) -> str:
+        return f"{x:g} {y:g}"
+
+    left = [f"C{pt(*c1)} {pt(*c2)} {pt(*end)}" for c1, c2, end in FACE]
+    starts = [FACE_TOP] + [end for _, _, end in FACE[:-1]]
+    right = [
+        f"C{pt(100 - c2[0], c2[1])} {pt(100 - c1[0], c1[1])} {pt(100 - s[0], s[1])}"
+        for s, (c1, c2, _) in reversed(list(zip(starts, FACE)))
+    ]
+    return f"M{pt(*FACE_TOP)} {' '.join(left + right)} Z"
 
 
-def symbol(ring: str, dot: str) -> str:
-    """The mark in a 100 x 100 box."""
+def _pair(shape: str, xs: tuple[float, ...]) -> str:
+    """A shape on the left of the face and its mirror image on the right."""
+    return shape.format(*(f"{x:g}" for x in xs)) + " " + shape.format(*(f"{100 - x:g}" for x in xs))
 
-    def at(r: float, side: int) -> str:
-        along, across = _cut(r)
-        k = math.sqrt(0.5)
-        return f"{CENTRE + k * (along - side * across):.2f} {CENTRE + k * (along + side * across):.2f}"
 
-    bite = DOT + GAP
-    d = (
-        f"M{at(OUTER, 1)} A{OUTER:g} {OUTER:g} 0 1 1 {at(OUTER, -1)} "
-        f"A{bite:g} {bite:g} 0 0 0 {at(INNER, -1)} "
-        f"A{INNER:g} {INNER:g} 0 1 0 {at(INNER, 1)} "
-        f"A{bite:g} {bite:g} 0 0 0 {at(OUTER, 1)} Z"
+def symbol(face: str, paint: str) -> str:
+    """The mark in a 100 x 100 box: the mask in ``face``, its markings in ``paint``."""
+    strokes = " ".join(_pair(shape, xs) for shape, xs in STROKES)
+    return (
+        f'<path d="{_face()} {_pair(EYE, EYE_X)}" fill="{face}" fill-rule="evenodd"/>'
+        f'<path d="{_pair(EAR, EAR_X)} {strokes} {NOSE}" fill="{paint}"/>'
+        f'<circle cx="50" cy="{DOT_Y:g}" r="{DOT:g}" fill="{paint}"/>'
     )
-    return f'<path d="{d}" fill="{ring}"/><circle cx="{DOT_AT:g}" cy="{DOT_AT:g}" r="{DOT:g}" fill="{dot}"/>'
 
 
 def mark(name: str) -> str:
