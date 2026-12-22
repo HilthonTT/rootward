@@ -65,6 +65,11 @@ All notable changes to this project are documented here. The format follows
 - **Security:** a DNS-over-HTTPS client that never finished its request held a connection forever and kept a CPU core busy. Request bodies now time out after `tcp_idle_timeout_secs`.
 - Cancelling one DNS-over-QUIC query no longer closes the whole connection.
 - Connections refused by the total limit no longer leave a permanent entry per client address in memory.
+- A CNAME that leads out of a hosted zone is resolved for clients that may use recursion. They got the CNAME alone, which stub resolvers can't follow. If the target can't be resolved, the answer is SERVFAIL.
+- Secondaries ask every primary before deciding they are up to date, so one that lags behind no longer hides a newer zone on another.
+- A restart no longer revives a secondary zone past its SOA expiry: the saved copy's modification time records the last contact with a primary.
+- Names matching a wildcard that exists only as part of a longer name (`x.*.example`) get NODATA instead of NXDOMAIN (RFC 4592).
+- Listing a zone twice is rejected on `SIGHUP` too, as it is at startup.
 
 ## [0.2.0] - 2026-12-16
 

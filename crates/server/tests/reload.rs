@@ -63,6 +63,11 @@ async fn reconfigure_adds_removes_and_changes_zones() {
     assert!(manager.reconfigure(vec![b.clone(), broken]).is_err());
     assert_eq!(served(), ["b.test"]);
 
+    // So does listing a zone twice, which startup rejects too.
+    let twice = vec![b.clone(), b.clone()];
+    assert!(load_zones(&twice).is_err());
+    assert!(manager.reconfigure(twice).is_err());
+
     // Changed settings apply to the zone being served.
     let local = "127.0.0.1".parse().unwrap();
     assert!(

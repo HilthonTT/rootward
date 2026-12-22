@@ -4,7 +4,7 @@
 //! zones in sync with their primaries (SOA refresh/retry/expire timers,
 //! NOTIFY, AXFR).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -106,6 +106,10 @@ impl ZoneConfig {
             ZoneSource::Secondary {
                 file: Some(file), ..
             } if file.exists() => match Zone::load(&self.origin, file) {
+                Ok(zone) if saved_age(file) >= expiry(&zone) => {
+                    tracing::warn!(zone = %name::fqdn(&self.origin), "saved copy of secondary zone has expired");
+                    return Ok(None);
+                }
                 Ok(zone) => zone,
                 Err(e) => {
                     tracing::warn!("ignoring saved copy of secondary zone: {e}");
@@ -131,7 +135,19 @@ pub fn load_zones(configs: &[ZoneConfig]) -> Result<ZoneSet, String> {
             zones.push(zone);
         }
     }
+    reject_duplicates(configs)?;
     ZoneSet::new(zones)
+}
+
+fn reject_duplicates(configs: &[ZoneConfig]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    match configs.iter().find(|c| !seen.insert(&c.origin)) {
+        Some(c) => Err(format!(
+            "zone {} is configured twice",
+            name::fqdn(&c.origin)
+        )),
+        None => Ok(()),
+    }
 }
 
 impl ZoneManager {
@@ -201,6 +217,7 @@ impl ZoneManager {
     /// rest are reloaded like [`ZoneManager::reload`]. Every primary zone
     /// must load, or nothing changes. Returns the number of zones.
     pub fn reconfigure(self: &Arc<Self>, configs: Vec<ZoneConfig>) -> Result<usize, String> {
+        reject_duplicates(&configs)?;
         let _guard = self.reload_lock.lock().expect("reload lock");
         let old = self.configs();
         let before = self.handler.zones();
@@ -367,12 +384,20 @@ impl ZoneManager {
             return;
         };
         let mut last_success = Instant::now();
+        // The zone may come from a saved copy, already this old.
+        let mut age = file.as_deref().map_or(Duration::ZERO, saved_age);
         loop {
             let current = self.handler.zones().get(&config.origin).cloned();
             let wait = match self.refresh(&config, primaries, current.as_deref()).await {
                 Ok(new_zone) => {
                     self.handler.metrics().zone_refresh(true);
                     last_success = Instant::now();
+                    age = Duration::ZERO;
+                    if new_zone.is_none()
+                        && let Some(path) = file
+                    {
+                        mark_refreshed(path);
+                    }
                     if let Some(zone) = new_zone {
                         let zone = Arc::new(zone);
                         if let Some(path) = file
@@ -393,12 +418,11 @@ impl ZoneManager {
                 Err(e) => {
                     self.handler.metrics().zone_refresh(false);
                     tracing::warn!(zone = %name::fqdn(&config.origin), error = %e, "zone refresh failed");
-                    if let Some(zone) = &current {
-                        let expire = Duration::from_secs(zone.timers().2 as u64);
-                        if last_success.elapsed() >= expire {
-                            tracing::error!(zone = %name::fqdn(&config.origin), "zone expired; no longer serving it");
-                            self.handler.remove_zone(&config.origin);
-                        }
+                    if let Some(zone) = &current
+                        && age + last_success.elapsed() >= expiry(zone)
+                    {
+                        tracing::error!(zone = %name::fqdn(&config.origin), "zone expired; no longer serving it");
+                        self.handler.remove_zone(&config.origin);
                     }
                     let retry = current.as_ref().map(|z| z.timers().1);
                     Duration::from_secs(retry.unwrap_or(60) as u64)
@@ -420,6 +444,7 @@ impl ZoneManager {
         current: Option<&Zone>,
     ) -> Result<Option<Zone>, String> {
         let mut errors = Vec::new();
+        let mut up_to_date = false;
         for primary in primaries.iter().copied() {
             let serial = match transfer::fetch_serial(primary, &config.origin, QUERY_TIMEOUT).await
             {
@@ -432,7 +457,9 @@ impl ZoneManager {
             if let Some(zone) = current
                 && serial_le(serial, zone.serial())
             {
-                return Ok(None);
+                // This primary may itself be behind: ask the others too.
+                up_to_date = true;
+                continue;
             }
             match transfer::axfr(primary, &config.origin, TRANSFER_TIMEOUT).await {
                 Ok(records) => {
@@ -447,6 +474,9 @@ impl ZoneManager {
                 Err(e) => errors.push(format!("{primary}: {e}")),
             }
         }
+        if up_to_date {
+            return Ok(None);
+        }
         Err(errors.join("; "))
     }
 }
@@ -455,6 +485,34 @@ fn read_records(origin: &str, file: &std::path::Path) -> Result<Vec<Record>, Str
     let text = std::fs::read_to_string(file)
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
     zonefile::parse(&text, origin, &file.display().to_string()).map_err(|e| e.to_string())
+}
+
+/// How long a secondary may serve `zone` without hearing from a primary.
+fn expiry(zone: &Zone) -> Duration {
+    Duration::from_secs(zone.timers().2 as u64)
+}
+
+/// How long ago a secondary zone's saved copy was last known to be current:
+/// its modification time (see [`mark_refreshed`]).
+fn saved_age(file: &std::path::Path) -> Duration {
+    std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .unwrap_or_default()
+}
+
+/// Notes that a primary confirmed the saved copy, if there is one.
+fn mark_refreshed(file: &std::path::Path) {
+    let touched = std::fs::File::options()
+        .write(true)
+        .open(file)
+        .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    if let Err(e) = touched
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %file.display(), error = %e, "cannot update saved secondary zone");
+    }
 }
 
 /// Writes records as a zone file, atomically.

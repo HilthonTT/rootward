@@ -359,6 +359,16 @@ impl Zone {
             }
             return self.answer_from_node(qname, &wildcard, node, qtype, dnssec, ans);
         }
+        if self.names.contains(&wildcard) {
+            // The wildcard is an empty non-terminal: it matches, but has no
+            // records to give (RFC 4592 section 2.2.2).
+            if dnssec {
+                ans.authorities.extend(self.nsec_covering(qname));
+                self.nsec3_closest_encloser_proof(qname, &mut ans.authorities);
+            }
+            self.add_negative(qname, &wildcard, false, dnssec, ans);
+            return Step::Done;
+        }
 
         ans.rcode = Rcode::NXDOMAIN;
         self.add_negative(qname, &encloser, true, dnssec, ans);

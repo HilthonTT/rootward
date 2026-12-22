@@ -52,6 +52,9 @@ struct Secondary {
 /// for ordinary records; oversized batches are split further).
 const TRANSFER_BATCH: usize = 64;
 
+/// How many hosted zones a CNAME chain may lead through.
+const MAX_ZONE_HOPS: usize = 8;
+
 impl Handler {
     pub fn new(
         zones: ZoneSet,
@@ -408,6 +411,9 @@ impl Handler {
                 resp.authorities = ans.authorities;
                 resp.additionals = ans.additionals;
                 self.metrics.authoritative();
+                if req.header.recursion_desired && self.recursion_allowed(client) {
+                    self.chase_cname(req, &zones, &mut resp).await;
+                }
                 tracing::debug!(%client, qname = %name::fqdn(qname), %qtype, rcode = %resp.rcode(), "authoritative");
                 return resp;
             }
@@ -468,6 +474,83 @@ impl Handler {
         }
         resp
     }
+}
+
+impl Handler {
+    /// Completes an authoritative answer that ends in a CNAME leaving its
+    /// zone, for clients that may use recursion: stub resolvers don't chase
+    /// CNAMEs themselves (RFC 1034 section 4.3.2, step 3a).
+    async fn chase_cname(&self, req: &Message, zones: &ZoneSet, resp: &mut Message) {
+        let qtype = req.questions[0].qtype;
+        let dnssec_ok = req.dnssec_ok();
+        for _ in 0..MAX_ZONE_HOPS {
+            let Some(target) = dangling_cname(resp, qtype) else {
+                return;
+            };
+            if let Some(zone) = zones.find(&target, qtype) {
+                let ans = zone.lookup(&target, qtype, dnssec_ok);
+                if ans.authoritative {
+                    resp.set_rcode(ans.rcode);
+                    resp.answers.extend(ans.answers);
+                    resp.authorities.extend(ans.authorities);
+                    resp.additionals.extend(ans.additionals);
+                    continue;
+                }
+            }
+            let resolver = self.resolver.as_ref().expect("recursion is allowed");
+            let why = match resolver.resolve(&target, qtype).await {
+                Ok(answer)
+                    if answer.security != Security::Bogus || req.header.checking_disabled =>
+                {
+                    self.metrics.recursive(answer.security);
+                    resp.set_rcode(answer.rcode);
+                    resp.answers
+                        .extend(strip_dnssec(answer.answers, dnssec_ok, qtype));
+                    resp.authorities
+                        .extend(strip_dnssec(answer.authorities, dnssec_ok, qtype));
+                    return;
+                }
+                Ok(answer) => {
+                    self.metrics.recursive(answer.security);
+                    answer
+                        .ede
+                        .unwrap_or_else(|| ExtendedError::new(ExtendedError::DNSSEC_BOGUS, ""))
+                }
+                Err(e) => failure_ede(&e.to_string()),
+            };
+            resp.answers.clear();
+            resp.authorities.clear();
+            resp.additionals.clear();
+            resp.header.authoritative = false;
+            resp.set_rcode(Rcode::SERVFAIL);
+            add_ede(resp, &why);
+            return;
+        }
+    }
+}
+
+/// The target of the CNAME an answer ends in, if the answer says nothing
+/// about that target yet.
+fn dangling_cname(resp: &Message, qtype: RecordType) -> Option<String> {
+    if matches!(qtype, RecordType::CNAME | RecordType::ANY)
+        || resp.rcode() != Rcode::NOERROR
+        || resp
+            .authorities
+            .iter()
+            .any(|r| r.rtype() == RecordType::SOA)
+    {
+        return None;
+    }
+    let last = resp
+        .answers
+        .iter()
+        .rfind(|r| r.rtype() != RecordType::RRSIG)?;
+    let RData::CNAME(target) = &last.rdata else {
+        return None;
+    };
+    // A CNAME back to a name already answered is a loop.
+    let seen = resp.answers.iter().any(|r| r.name == *target);
+    (!seen).then(|| target.clone())
 }
 
 /// Adds an Extended DNS Error (RFC 8914) for clients that use EDNS.
