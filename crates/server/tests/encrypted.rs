@@ -232,6 +232,35 @@ async fn idle_http2_connection_gives_its_slot_back() {
 }
 
 #[tokio::test]
+async fn stalled_http_request_is_timed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let tls = write_cert(dir.path());
+    let config = ServerConfig {
+        tcp_idle_timeout: Duration::from_millis(500),
+        ..ServerConfig::default()
+    };
+    let (_, doh, _, _) = start_with(dir.path(), config).await;
+    let mut stream = tokio_rustls::TlsConnector::from(client_config(&tls, b"http/1.1"))
+        .connect(
+            ServerName::try_from("localhost").unwrap(),
+            TcpStream::connect(doh).await.unwrap(),
+        )
+        .await
+        .unwrap();
+    // Promises a body that never comes.
+    stream
+        .write_all(b"POST /dns-query HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/dns-message\r\ncontent-length: 100\r\n\r\n")
+        .await
+        .unwrap();
+    let mut reply = Vec::new();
+    let closed = tokio::time::timeout(Duration::from_secs(4), stream.read_to_end(&mut reply)).await;
+    assert!(
+        closed.is_ok(),
+        "connection still held after 8 idle timeouts"
+    );
+}
+
+#[tokio::test]
 async fn dns_over_quic() {
     let dir = tempfile::tempdir().unwrap();
     let tls = write_cert(dir.path());
@@ -258,6 +287,13 @@ async fn dns_over_quic() {
         );
         assert_www(&data[2..]);
     }
+
+    // Cancelling one query leaves the connection open for others.
+    let (mut send, _recv) = conn.open_bi().await.unwrap();
+    send.write_all(&[0]).await.unwrap();
+    send.reset(0u32.into()).unwrap();
+    let closed = tokio::time::timeout(Duration::from_millis(300), conn.closed()).await;
+    assert!(closed.is_err(), "connection closed: {closed:?}");
 
     // A non-zero message ID is a protocol error (RFC 9250 section 4.2.1).
     let (mut send, mut recv) = conn.open_bi().await.unwrap();

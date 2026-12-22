@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use quinn::{Connection, RecvStream, SendStream, VarInt};
+use quinn::{Connection, ReadToEndError, RecvStream, SendStream, VarInt};
 use rootward_proto::header::HEADER_LEN;
 use rootward_proto::message::MAX_MESSAGE_LEN;
 use tokio::sync::watch;
@@ -91,9 +91,15 @@ async fn serve_stream(
     handler: Arc<Handler>,
     client: IpAddr,
 ) {
-    let Ok(data) = recv.read_to_end(MAX_MESSAGE_LEN + 2).await else {
-        conn.close(VarInt::from_u32(DOQ_PROTOCOL_ERROR), b"bad stream");
-        return;
+    let data = match recv.read_to_end(MAX_MESSAGE_LEN + 2).await {
+        Ok(data) => data,
+        Err(ReadToEndError::TooLong) => {
+            conn.close(VarInt::from_u32(DOQ_PROTOCOL_ERROR), b"bad stream");
+            return;
+        }
+        // The client cancelled this query (RFC 9250 section 4.3.1); its other
+        // queries go on.
+        Err(ReadToEndError::Read(_)) => return,
     };
     let well_formed = data.len() >= 2 + HEADER_LEN
         && u16::from_be_bytes([data[0], data[1]]) as usize == data.len() - 2;

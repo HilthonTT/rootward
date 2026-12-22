@@ -61,6 +61,10 @@ All notable changes to this project are documented here. The format follows
 - Negative answers behind a CNAME are cached for the shorter of the CNAME's TTL and the SOA's negative TTL.
 - Validated answers are cached no longer than their signatures allow (RFC 4035 section 5.3.3).
 - Lookups cancelled by their only client no longer stay in the table of running lookups.
+- Listening on `0.0.0.0` and `[::]` with the same port works on Linux. The sample configuration does so and failed to start with "Address already in use".
+- **Security:** a DNS-over-HTTPS client that never finished its request held a connection forever and kept a CPU core busy. Request bodies now time out after `tcp_idle_timeout_secs`.
+- Cancelling one DNS-over-QUIC query no longer closes the whole connection.
+- Connections refused by the total limit no longer leave a permanent entry per client address in memory.
 
 ## [0.2.0] - 2026-12-16
 

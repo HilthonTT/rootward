@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use data_encoding::{BASE64URL, BASE64URL_NOPAD};
@@ -32,6 +33,7 @@ pub async fn handle_request(
     handler: Arc<Handler>,
     client: IpAddr,
     path: Arc<str>,
+    body_timeout: Duration,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     if req.uri().path() != &*path {
         return Ok(plain(StatusCode::NOT_FOUND, "not found\n"));
@@ -71,12 +73,14 @@ pub async fn handle_request(
                     "expected application/dns-message\n",
                 ));
             }
-            match Limited::new(req.into_body(), MAX_MESSAGE_LEN)
-                .collect()
-                .await
-            {
-                Ok(body) => body.to_bytes().to_vec(),
-                Err(_) => return Ok(plain(StatusCode::PAYLOAD_TOO_LARGE, "message too large\n")),
+            // A client that stops sending must not hold its connection forever.
+            let body = Limited::new(req.into_body(), MAX_MESSAGE_LEN).collect();
+            match tokio::time::timeout(body_timeout, body).await {
+                Err(_) => return Ok(plain(StatusCode::REQUEST_TIMEOUT, "request timed out\n")),
+                Ok(Ok(body)) => body.to_bytes().to_vec(),
+                Ok(Err(_)) => {
+                    return Ok(plain(StatusCode::PAYLOAD_TOO_LARGE, "message too large\n"));
+                }
             }
         }
         _ => return Ok(plain(StatusCode::METHOD_NOT_ALLOWED, "use GET or POST\n")),

@@ -1053,6 +1053,7 @@ dependencies = [
  "rootward-resolver",
  "rustls",
  "rustls-pki-types",
+ "socket2",
  "tempfile",
  "tokio",
  "tokio-rustls",

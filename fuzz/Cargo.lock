@@ -565,6 +565,7 @@ dependencies = [
  "rootward-resolver",
  "rustls",
  "rustls-pki-types",
+ "socket2",
  "tokio",
  "tokio-rustls",
  "tracing",

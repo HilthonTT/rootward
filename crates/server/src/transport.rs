@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use quinn_udp::{RecvMeta, Transmit, UdpSocketState};
 use rootward_proto::header::HEADER_LEN;
+use socket2::{Domain, Socket, Type};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, Interest};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
@@ -104,12 +105,13 @@ impl Server {
         let mut udp = Vec::new();
         let mut tcp = Vec::new();
         for addr in &config.listen {
-            let socket = UdpSocket::bind(addr).await?;
+            let v6only = shares_port(*addr, &config.listen);
+            let socket = UdpSocket::from_std(bind_socket(*addr, Type::DGRAM, v6only)?.into())?;
             let actual = socket.local_addr()?;
             // Asks the kernel which address each query was sent to, so the
             // reply can come from it (see serve_udp).
             let state = UdpSocketState::new((&socket).into())?;
-            tcp.push(TcpListener::bind(actual).await?);
+            tcp.push(listen_tcp(actual, v6only)?);
             udp.push((Arc::new(socket), Arc::new(state)));
         }
         let (mut dot, mut doh, mut doq) = (Vec::new(), Vec::new(), Vec::new());
@@ -122,11 +124,13 @@ impl Server {
             })?;
             let dot_tls = TlsAcceptor::from(certs.server_config(&[ALPN_DOT], false));
             for addr in &config.dot_listen {
-                dot.push((TcpListener::bind(addr).await?, dot_tls.clone()));
+                let v6only = shares_port(*addr, &config.dot_listen);
+                dot.push((listen_tcp(*addr, v6only)?, dot_tls.clone()));
             }
             let doh_tls = TlsAcceptor::from(certs.server_config(&[ALPN_H2, ALPN_HTTP11], false));
             for addr in &config.doh_listen {
-                doh.push((TcpListener::bind(addr).await?, doh_tls.clone()));
+                let v6only = shares_port(*addr, &config.doh_listen);
+                doh.push((listen_tcp(*addr, v6only)?, doh_tls.clone()));
             }
             let quic = doq::server_config(
                 certs.server_config(&[ALPN_DOQ], true),
@@ -134,7 +138,13 @@ impl Server {
             )
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
             for addr in &config.doq_listen {
-                doq.push(quinn::Endpoint::server(quic.clone(), *addr)?);
+                let v6only = shares_port(*addr, &config.doq_listen);
+                doq.push(quinn::Endpoint::new(
+                    quinn::EndpointConfig::default(),
+                    Some(quic.clone()),
+                    bind_socket(*addr, Type::DGRAM, v6only)?.into(),
+                    Arc::new(quinn::TokioRuntime),
+                )?);
             }
         }
         let metrics = match config.metrics_listen {
@@ -273,6 +283,39 @@ impl Server {
     }
 }
 
+/// Whether `addr` is `[::]` and `listen` has an IPv4 address on the same port.
+/// An IPv6 wildcard socket normally takes IPv4 traffic too, so the two only
+/// fit side by side when the IPv6 one is limited to IPv6.
+fn shares_port(addr: SocketAddr, listen: &[SocketAddr]) -> bool {
+    addr.is_ipv6()
+        && addr.ip().is_unspecified()
+        && listen
+            .iter()
+            .any(|a| a.is_ipv4() && a.port() == addr.port())
+}
+
+/// Binds a non-blocking socket.
+fn bind_socket(addr: SocketAddr, kind: Type, v6only: bool) -> io::Result<Socket> {
+    let socket = Socket::new(Domain::for_address(addr), kind, None)?;
+    if v6only {
+        socket.set_only_v6(true)?;
+    }
+    #[cfg(unix)]
+    if kind == Type::STREAM {
+        // As TcpListener::bind does, so a restart can bind at once.
+        socket.set_reuse_address(true)?;
+    }
+    socket.set_nonblocking(true)?;
+    socket.bind(&addr.into())?;
+    Ok(socket)
+}
+
+fn listen_tcp(addr: SocketAddr, v6only: bool) -> io::Result<TcpListener> {
+    let socket = bind_socket(addr, Type::STREAM, v6only)?;
+    socket.listen(1024)?;
+    TcpListener::from_std(socket.into())
+}
+
 /// A limit as a semaphore permit count.
 fn permits(limit: usize) -> u32 {
     limit.clamp(1, Semaphore::MAX_PERMITS.min(u32::MAX as usize)) as u32
@@ -407,8 +450,8 @@ impl ConnectionSlots {
         // Peers on a dual-stack socket show up as IPv4-mapped addresses.
         let client = client.to_canonical();
         let mut per_client = self.per_client.lock().unwrap_or_else(|e| e.into_inner());
-        let open = per_client.entry(client).or_default();
-        if *open >= self.max_per_client {
+        let open = per_client.get(&client).copied().unwrap_or(0);
+        if open >= self.max_per_client {
             tracing::warn!(%client, "per-client connection limit reached, closing connection");
             return None;
         }
@@ -416,7 +459,8 @@ impl ConnectionSlots {
             tracing::warn!(%client, "connection limit reached, closing connection");
             return None;
         };
-        *open += 1;
+        // Only now, so that refused clients leave no entry behind.
+        per_client.insert(client, open + 1);
         Some(Slot {
             _permit: permit,
             slots: self.clone(),
@@ -525,7 +569,13 @@ async fn serve_doh(
                 let activity = activity.clone();
                 hyper::service::service_fn(move |req| {
                     let busy = activity.begin();
-                    let fut = doh::handle_request(req, handler.clone(), peer.ip(), path.clone());
+                    let fut = doh::handle_request(
+                        req,
+                        handler.clone(),
+                        peer.ip(),
+                        path.clone(),
+                        config.tcp_idle_timeout,
+                    );
                     async move {
                         let resp = fut.await;
                         drop(busy);
@@ -604,7 +654,13 @@ impl Activity {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = tokio::time::Instant::now();
     }
 
+    /// When to check for idleness next.
     fn idle_deadline(&self, idle: Duration) -> tokio::time::Instant {
+        if self.in_flight.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            // Not idle, however old the last activity is: a deadline in the
+            // past would make the caller spin.
+            return tokio::time::Instant::now() + idle;
+        }
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) + idle
     }
 
@@ -713,4 +769,23 @@ async fn write_replies<W: AsyncWrite + Unpin>(
             .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn refused_connections_leave_no_trace() {
+        let slots = ConnectionSlots::new(Arc::new(Semaphore::new(1)), 8);
+        let ip = |n: u8| IpAddr::from([192, 0, 2, n]);
+        let held = slots.take(ip(1)).unwrap();
+        for n in 2..10 {
+            assert!(slots.take(ip(n)).is_none());
+        }
+        assert_eq!(slots.per_client.lock().unwrap().len(), 1);
+        drop(held);
+        assert!(slots.per_client.lock().unwrap().is_empty());
+        assert!(slots.take(ip(2)).is_some());
+    }
 }
