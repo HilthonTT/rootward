@@ -1,6 +1,6 @@
 [Unit]
 Description=rootward DNS server
-Documentation=https://github.com/HilthonTT/federation
+Documentation=https://github.com/HilthonTT/rootward
 After=network-online.target
 Wants=network-online.target
 

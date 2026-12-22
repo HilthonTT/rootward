@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/HilthonTT/federation/actions/workflows/ci.yml"><img src="https://github.com/HilthonTT/federation/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/HilthonTT/rootward/actions/workflows/ci.yml"><img src="https://github.com/HilthonTT/rootward/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/rust-1.88%2B-orange.svg" alt="MSRV 1.88">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
 </p>

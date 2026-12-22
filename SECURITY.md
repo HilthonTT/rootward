@@ -7,7 +7,7 @@ Security fixes go into the latest release.
 ## Reporting a vulnerability
 
 Please report vulnerabilities **privately** through
-[GitHub security advisories](https://github.com/HilthonTT/federation/security/advisories/new),
+[GitHub security advisories](https://github.com/HilthonTT/rootward/security/advisories/new),
 not as public issues.
 
 Include what you can of:

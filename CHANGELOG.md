@@ -95,5 +95,5 @@ The project is renamed from *federation* to **oakdns** and rebuilt as a Cargo wo
 - Upstream replies must match the query ID and question, and arrive on a random source port.
 - Upstream timeouts no longer block the server.
 
-[Unreleased]: https://github.com/HilthonTT/federation/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/HilthonTT/federation/releases/tag/v0.2.0
+[Unreleased]: https://github.com/HilthonTT/rootward/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/HilthonTT/rootward/releases/tag/v0.2.0

@@ -5,8 +5,8 @@ Thanks for helping! Bug reports, fixes, tests and documentation are all welcome.
 ## Getting started
 
 ```sh
-git clone https://github.com/HilthonTT/federation
-cd federation
+git clone https://github.com/HilthonTT/rootward
+cd rootward
 cargo test --workspace
 ```
 
