@@ -149,9 +149,8 @@ impl Resolver {
                 .cloned()
                 .collect();
             security = security.and(
-                self.validate_rrset(&rrset, &sigs, zone_hint, depth, ctx)
-                    .await
-                    .0,
+                self.validate_proof_rrset(&rrset, &sigs, zone_hint, depth, ctx)
+                    .await,
             );
         }
         if security == Security::Secure {
@@ -159,6 +158,33 @@ impl Resolver {
         } else {
             Security::Bogus
         }
+    }
+
+    /// Validates an RRset offered as (part of) a denial of existence. One
+    /// expanded from a wildcard proves nothing: anybody can present the
+    /// wildcard's own NSEC as that of a name that exists.
+    async fn validate_proof_rrset(
+        &self,
+        rrset: &[Record],
+        sigs: &[Rrsig],
+        zone_hint: Option<&str>,
+        depth: u32,
+        ctx: &mut Ctx,
+    ) -> Security {
+        let (security, wildcard) = self
+            .validate_rrset(rrset, sigs, zone_hint, depth, ctx)
+            .await;
+        if security == Security::Secure && wildcard.is_some() {
+            ctx.bogus(
+                ExtendedError::DNSSEC_BOGUS,
+                format!(
+                    "denial at {} is a wildcard expansion",
+                    name::fqdn(&rrset[0].name)
+                ),
+            );
+            return Security::Bogus;
+        }
+        security
     }
 
     /// Validates one RRset. The second value is the RRSIG labels count when
@@ -308,9 +334,8 @@ impl Resolver {
                 .cloned()
                 .collect();
             security = security.and(
-                self.validate_rrset(&rrset, &sigs, Some(&zone), depth, ctx)
-                    .await
-                    .0,
+                self.validate_proof_rrset(&rrset, &sigs, Some(&zone), depth, ctx)
+                    .await,
             );
         }
         if security != Security::Secure {
@@ -328,7 +353,12 @@ impl Resolver {
                 || (qtype == RecordType::DS && denial::proves_no_ds(authorities, qname, &zone))
         };
         if proven {
-            Security::Secure
+            // DS denials are judged by `proves_no_ds`, which knows opt-out.
+            if qtype != RecordType::DS && denial::nsec3_opted_out(authorities, qname, &zone) {
+                Security::Insecure
+            } else {
+                Security::Secure
+            }
         } else {
             tracing::debug!(qname = %name::fqdn(qname), %qtype, %rcode, "denial of existence not proven");
             ctx.bogus(

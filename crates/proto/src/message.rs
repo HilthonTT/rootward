@@ -2,6 +2,7 @@
 
 use crate::error::{Error, Result};
 use crate::header::{HEADER_LEN, Header};
+use crate::name;
 use crate::rdata::RData;
 use crate::record::Record;
 use crate::types::{CLASS_IN, OPCODE_QUERY, Rcode, RecordType};
@@ -292,6 +293,20 @@ impl Message {
         Ok(w.into_bytes())
     }
 
+    /// True for a referral with addresses of name servers that lie inside
+    /// the delegated zone.
+    fn has_in_domain_glue(&self) -> bool {
+        !self.header.authoritative
+            && self.answers.is_empty()
+            && self.authorities.iter().any(|ns| match &ns.rdata {
+                RData::NS(host) => {
+                    name::is_subdomain(host, &ns.name)
+                        && self.additionals.iter().any(|r| r.name == *host)
+                }
+                _ => false,
+            })
+    }
+
     /// Serializes the message for a transport with a size `limit`. When the
     /// full message doesn't fit, the additional section is dropped first; if
     /// it still doesn't fit, all records are dropped and TC is set so the
@@ -304,6 +319,9 @@ impl Message {
         if !self.additionals.is_empty() {
             let mut trimmed = self.clone();
             trimmed.additionals.clear();
+            // Without its in-domain glue a referral is a dead end, so the
+            // client must know it is missing (RFC 9471 section 3.1).
+            trimmed.header.truncated |= self.has_in_domain_glue();
             match trimmed.to_bytes(limit) {
                 Err(Error::BufferFull) => {}
                 other => return other,

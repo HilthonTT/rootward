@@ -17,9 +17,11 @@ use crate::types::RecordType;
 /// (RFC 9276 recommends treating them as unproven).
 pub const MAX_NSEC3_ITERATIONS: u16 = 150;
 
-fn nsecs(records: &[Record]) -> impl Iterator<Item = (&str, &str, &[RecordType])> {
+fn nsecs(records: &[Record]) -> impl Iterator<Item = (&str, String, &[RecordType])> {
     records.iter().filter_map(|r| match &r.rdata {
-        RData::NSEC { next, types } => Some((r.name.as_str(), next.as_str(), types.as_slice())),
+        RData::NSEC { next, types } => {
+            Some((r.name.as_str(), next.to_ascii_lowercase(), types.as_slice()))
+        }
         _ => None,
     })
 }
@@ -38,8 +40,9 @@ pub fn nsec_covers(owner: &str, next: &str, name: &str) -> bool {
     if name::canonical_cmp(owner, next) == Ordering::Less {
         after_owner && before_next
     } else {
-        // The last NSEC in the zone wraps around to the apex.
-        after_owner || before_next
+        // The last NSEC in the zone wraps around to the apex, and says
+        // nothing about names outside the zone.
+        (after_owner || before_next) && name::is_subdomain(name, &next.to_ascii_lowercase())
     }
 }
 
@@ -104,9 +107,9 @@ pub fn nsec_nodata(records: &[Record], qname: &str, qtype: RecordType) -> bool {
         if owner == qname {
             return nodata_bitmap_usable(types, qname, qtype);
         }
-        nsec_covers(owner, next, qname)
+        nsec_covers(owner, &next, qname)
             && next != qname
-            && name::is_subdomain(next, qname)
+            && name::is_subdomain(&next, qname)
             && !is_ancestor_cut(owner, types, qname)
     })
 }
@@ -128,14 +131,14 @@ pub fn nsec_nxdomain(records: &[Record], qname: &str) -> bool {
         return false;
     };
     let ce_a = common_ancestor(qname, owner);
-    let ce_b = common_ancestor(qname, next);
+    let ce_b = common_ancestor(qname, &next);
     let closest_encloser = if name::label_count(&ce_a) >= name::label_count(&ce_b) {
         ce_a
     } else {
         ce_b
     };
     let wildcard = name::join("*", &closest_encloser);
-    nsecs(records).any(|(o, n, t)| nsec_denies(o, n, t, &wildcard))
+    nsecs(records).any(|(o, n, t)| nsec_denies(o, &n, t, &wildcard))
         && !nsecs(records).any(|(o, _, _)| o == wildcard)
 }
 
@@ -234,6 +237,13 @@ pub fn nsec3_nxdomain(records: &[Record], qname: &str, zone: &str) -> bool {
     nsec3s(records).any(|(r, n)| nsec3_covers(r, n, &wildcard))
 }
 
+/// Whether the denial of `qname` rests on an NSEC3 opt-out span. An unsigned
+/// delegation may hide in one, so such a denial isn't authenticated: AD must
+/// not be set (RFC 5155 section 9.2).
+pub fn nsec3_opted_out(records: &[Record], qname: &str, zone: &str) -> bool {
+    closest_encloser(records, qname, zone).is_some_and(|(_, n)| n.flags & Nsec3::OPT_OUT != 0)
+}
+
 /// Proof that a wildcard-expanded answer was legitimate (RFC 4035 section
 /// 5.3.4, RFC 5155 section 8.8): `owner` doesn't exist, so the wildcard at
 /// its closest encloser applied. `sig_labels` is the RRSIG labels field,
@@ -247,7 +257,7 @@ pub fn wildcard_answer_proven(records: &[Record], owner: &str, sig_labels: u8) -
     // name doesn't exist; merely covering `owner` would also accept a
     // forged expansion below a name that does exist.
     let next_closer = name::suffix(owner, labels + 1);
-    nsecs(records).any(|(o, n, t)| nsec_denies(o, n, t, &next_closer))
+    nsecs(records).any(|(o, n, t)| nsec_denies(o, &n, t, &next_closer))
         || nsec3s(records).any(|(rec, n)| nsec3_covers(rec, n, &next_closer))
 }
 
@@ -259,14 +269,16 @@ pub fn nsec_wildcard_nodata(records: &[Record], qname: &str, qtype: RecordType) 
         return false;
     };
     let ce_a = common_ancestor(qname, owner);
-    let ce_b = common_ancestor(qname, next);
+    let ce_b = common_ancestor(qname, &next);
     let closest_encloser = if name::label_count(&ce_a) >= name::label_count(&ce_b) {
         ce_a
     } else {
         ce_b
     };
     let wildcard = name::join("*", &closest_encloser);
+    // The wildcard may itself be an empty non-terminal (x.*.example exists).
     nsecs(records).any(|(o, _, types)| o == wildcard && bitmap_denies(types, qtype))
+        || nsec_nodata(records, &wildcard, qtype)
 }
 
 /// NSEC3 version of [`nsec_wildcard_nodata`] (RFC 5155 section 8.7).

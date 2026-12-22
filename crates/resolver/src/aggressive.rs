@@ -124,7 +124,7 @@ impl NsecCache {
                 key,
                 Span {
                     owner: rec.name.clone(),
-                    next: next.clone(),
+                    next: next.to_ascii_lowercase(),
                     types: types.clone(),
                     records,
                     expires: now + Duration::from_secs(ttl as u64),

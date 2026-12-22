@@ -14,6 +14,15 @@ pub const MAX_NAME_LEN: usize = 255;
 /// Parses a presentation-format name into its raw label bytes (lowercased),
 /// validating label and total length.
 pub fn to_labels(name: &str) -> Result<Vec<Vec<u8>>> {
+    let mut labels = to_labels_cased(name)?;
+    for label in &mut labels {
+        label.make_ascii_lowercase();
+    }
+    Ok(labels)
+}
+
+/// Like [`to_labels`], but keeps the case of the name.
+pub fn to_labels_cased(name: &str) -> Result<Vec<Vec<u8>>> {
     let mut labels = Vec::new();
     if name.is_empty() || name == "." {
         return Ok(labels);
@@ -62,13 +71,12 @@ pub fn to_labels(name: &str) -> Result<Vec<Vec<u8>>> {
     }
 
     let mut wire_len = 1;
-    for label in &mut labels {
+    for label in &labels {
         if label.len() > MAX_LABEL_LEN {
             return Err(Error::InvalidName(format!(
                 "label longer than 63 bytes in {name:?}"
             )));
         }
-        label.make_ascii_lowercase();
         wire_len += label.len() + 1;
     }
     if wire_len > MAX_NAME_LEN {
@@ -81,13 +89,17 @@ pub fn to_labels(name: &str) -> Result<Vec<Vec<u8>>> {
 
 /// Builds a normalized presentation-form name from raw labels.
 pub fn from_labels<L: AsRef<[u8]>>(labels: &[L]) -> String {
+    from_labels_cased(labels).to_ascii_lowercase()
+}
+
+/// Like [`from_labels`], but keeps the case of the labels.
+pub fn from_labels_cased<L: AsRef<[u8]>>(labels: &[L]) -> String {
     let mut out = String::new();
     for (i, label) in labels.iter().enumerate() {
         if i > 0 {
             out.push('.');
         }
         for &b in label.as_ref() {
-            let b = b.to_ascii_lowercase();
             match b {
                 // Besides the label separator and the escape character, also
                 // escape what the zone-file syntax gives a meaning to, so a

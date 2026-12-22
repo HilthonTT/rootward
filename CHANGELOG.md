@@ -47,6 +47,14 @@ All notable changes to this project are documented here. The format follows
 - UDP replies leave from the address the query was sent to. On a wildcard listener (`0.0.0.0`, `[::]`) of a host with several addresses, they could leave from another address, and clients drop those.
 - New DNSSEC private keys are created readable only by their owner. They used to be written first and restricted afterwards, and an existing key file is never overwritten.
 - The systemd unit gives the service a writable `/var/lib/rootward` (`StateDirectory=`). Its read-only file system kept online signing from creating keys and secondaries from saving their zone copies.
+- **Security:** the last NSEC record of a signed zone was accepted as proof that names in other zones don't exist, so a forged NXDOMAIN could pass DNSSEC validation. An NSEC now only covers names in its own zone.
+- **Security:** the NSEC record of a wildcard, renamed to an existing name, was accepted as proof that the name lacks a record type.
+- NXDOMAIN answers proven by an NSEC3 opt-out span no longer get the `AD` flag (RFC 5155 section 9.2).
+- The next name of NSEC records keeps its case. Negative answers from signed zones with uppercase names failed validation (RFC 6840 section 5.1).
+- Names inside NAPTR, RP, AFSDB, KX, PX and similar records are decompressed and lowercased. They were passed on as compression pointers into another message, and could fail validation.
+- UDP referrals that lose the addresses of name servers inside the delegated zone set TC, so clients retry over TCP (RFC 9471).
+- CDS and CDNSKEY records are signed with the key-signing key, as parents require (RFC 7344 section 4.1).
+- SOA timers of 2^31 and above are accepted in zone files. A secondary could save such a zone but not load it again.
 
 ## [0.2.0] - 2026-12-16
 

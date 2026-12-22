@@ -271,7 +271,12 @@ pub fn sign_zone_with(
                 true
             };
             if authoritative {
-                let key = if rtype == RecordType::DNSKEY {
+                // CDS and CDNSKEY must be signed by a key the parent's DS
+                // set refers to (RFC 7344 section 4.1).
+                let key = if matches!(
+                    rtype,
+                    RecordType::DNSKEY | RecordType::CDS | RecordType::CDNSKEY
+                ) {
                     ksk
                 } else {
                     zsk

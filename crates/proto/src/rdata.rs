@@ -97,6 +97,8 @@ pub enum RData {
     DNSKEY(Dnskey),
     RRSIG(Rrsig),
     NSEC {
+        /// Kept in its original case, unlike other names: it is signed that
+        /// way (RFC 6840 section 5.1).
         next: String,
         types: Vec<RecordType>,
     },
@@ -220,7 +222,7 @@ impl RData {
                 signature: rest(r)?,
             }),
             RecordType::NSEC => RData::NSEC {
-                next: r.read_name()?,
+                next: r.read_name_cased()?,
                 types: decode_type_bitmap(&rest(r)?)?,
             },
             RecordType::NSEC3 => {
@@ -242,7 +244,10 @@ impl RData {
             }
             other => RData::Unknown {
                 rtype: other.to_u16(),
-                data: rest(r)?,
+                data: match decode_embedded_names(other.to_u16(), r)? {
+                    Some(data) => data,
+                    None => rest(r)?,
+                },
             },
         };
 
@@ -313,7 +318,7 @@ impl RData {
                 w.write_bytes(&sig.signature)
             }
             RData::NSEC { next, types } => {
-                w.write_name(next, false)?;
+                w.write_name_cased(next)?;
                 w.write_bytes(&encode_type_bitmap(types))
             }
             RData::NSEC3(n) => {
@@ -340,6 +345,32 @@ impl RData {
         self.encode(&mut w, false)?;
         Ok(w.into_bytes())
     }
+}
+
+/// Rdata of the types kept as opaque bytes that contain domain names, with
+/// the names decompressed (RFC 3597 section 4) and lowercased (RFC 4034
+/// section 6.2). `None` for every other type.
+fn decode_embedded_names(rtype: u16, r: &mut Reader<'_>) -> Result<Option<Vec<u8>>> {
+    // Leading fixed bytes, then character strings, then names.
+    let (fixed, strings, names) = match rtype {
+        3 | 4 | 7 | 8 | 9 => (0, 0, 1), // MD, MF, MB, MG, MR
+        14 | 17 => (0, 0, 2),           // MINFO, RP
+        18 | 21 | 36 => (2, 0, 1),      // AFSDB, RT, KX
+        26 => (2, 0, 2),                // PX
+        35 => (4, 3, 1),                // NAPTR
+        _ => return Ok(None),
+    };
+    let mut w = Writer::uncompressed();
+    w.write_bytes(r.read_bytes(fixed)?)?;
+    for _ in 0..strings {
+        let len = r.read_u8()?;
+        w.write_u8(len)?;
+        w.write_bytes(r.read_bytes(len as usize)?)?;
+    }
+    for _ in 0..names {
+        w.write_name(&r.read_name()?, false)?;
+    }
+    Ok(Some(w.into_bytes()))
 }
 
 /// The RRSIG rdata fields that precede the signature (RFC 4034 3.1.8.1).

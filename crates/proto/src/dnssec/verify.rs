@@ -32,6 +32,13 @@ pub fn verify_rrset(rrset: &[Record], sig: &Rrsig, key: &Dnskey, now: u32) -> Re
     if !name::is_subdomain(owner, &sig.signer_name) {
         return Err("signer is not an ancestor of the owner".into());
     }
+    // An NSEC interval may not reach outside the zone that signed it.
+    if rrset.iter().any(|r| {
+        matches!(&r.rdata, RData::NSEC { next, .. }
+            if !name::is_subdomain(&next.to_ascii_lowercase(), &sig.signer_name))
+    }) {
+        return Err("NSEC next name is outside the signer's zone".into());
+    }
     let owner_labels = rrsig_labels(owner);
     if sig.labels as usize > owner_labels {
         return Err("RRSIG labels field exceeds owner label count".into());

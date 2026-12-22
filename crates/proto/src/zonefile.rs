@@ -213,8 +213,12 @@ fn tokenize(text: &str) -> std::result::Result<Vec<Line>, (usize, String)> {
 
 /// Resolves a possibly-relative name against `origin`.
 pub fn resolve_name(token: &str, origin: &str) -> Result<String> {
+    name::normalize(&absolute_name(token, origin))
+}
+
+fn absolute_name(token: &str, origin: &str) -> String {
     if token == "@" {
-        return Ok(origin.to_string());
+        return origin.to_string();
     }
     // The trailing dot is a separator (not an escaped dot) when it is
     // preceded by an even number of backslashes.
@@ -222,9 +226,9 @@ pub fn resolve_name(token: &str, origin: &str) -> Result<String> {
         .strip_suffix('.')
         .is_some_and(|rest| rest.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0);
     if absolute || origin.is_empty() {
-        name::normalize(token)
+        token.to_string()
     } else {
-        name::normalize(&format!("{token}.{origin}"))
+        format!("{token}.{origin}")
     }
 }
 
@@ -354,7 +358,11 @@ fn parse_rdata(
                 vals[i] = if i == 0 {
                     num::<u32>(tok, label)?
                 } else {
-                    parse_ttl(tok).ok_or_else(|| format!("bad {label}: {tok:?}"))?
+                    // Plain numbers may use all 32 bits, unlike a TTL.
+                    tok.parse()
+                        .ok()
+                        .or_else(|| parse_ttl(tok))
+                        .ok_or_else(|| format!("bad {label}: {tok:?}"))?
                 };
             }
             RData::SOA(Soa {
@@ -423,7 +431,10 @@ fn parse_rdata(
             })
         }
         RecordType::NSEC => {
-            let next_name = host(next("next name")?)?;
+            let next_name = absolute_name(next("next name")?, origin);
+            let next_name = name::to_labels_cased(&next_name)
+                .map(|l| name::from_labels_cased(&l))
+                .map_err(|e| e.to_string())?;
             RData::NSEC {
                 next: next_name,
                 types: parse_types(&mut it)?,

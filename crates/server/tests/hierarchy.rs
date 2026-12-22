@@ -486,10 +486,12 @@ async fn resolves_and_validates_a_private_hierarchy() {
     assert_eq!(after.nsec_synthesized, before.nsec_synthesized + 1);
 
     // test. uses NSEC3: hashed denial and opt-out insecure delegations.
+    // An unsigned delegation could hide in the opt-out span, so NXDOMAIN
+    // isn't authenticated (RFC 5155 section 9.2).
     let nx3 = r.resolve("nope.test", RecordType::A).await.unwrap();
     assert_eq!(
         (nx3.rcode, nx3.security),
-        (Rcode::NXDOMAIN, Security::Secure)
+        (Rcode::NXDOMAIN, Security::Insecure)
     );
     let nodata3 = r.resolve("ns.test", RecordType::AAAA).await.unwrap();
     assert_eq!(
@@ -518,9 +520,10 @@ async fn resolves_and_validates_a_private_hierarchy() {
 
     // Wildcard expansions are secure only with a no-closer-match proof
     // (NSEC in example.test, NSEC3 in test.).
-    for (qname, addr) in [
-        ("foo.wild.example.test", "192.0.2.50"),
-        ("foo.w.test", "192.0.2.60"),
+    // A denial that rests on test.'s opt-out span isn't authenticated.
+    for (qname, addr, denial) in [
+        ("foo.wild.example.test", "192.0.2.50", Security::Secure),
+        ("foo.w.test", "192.0.2.60", Security::Insecure),
     ] {
         let wild = r.resolve(qname, RecordType::A).await.unwrap();
         assert_eq!(
@@ -539,7 +542,7 @@ async fn resolves_and_validates_a_private_hierarchy() {
                 wild_nodata.security,
                 wild_nodata.answers.len()
             ),
-            (Rcode::NOERROR, Security::Secure, 0),
+            (Rcode::NOERROR, denial, 0),
             "{qname} AAAA"
         );
     }

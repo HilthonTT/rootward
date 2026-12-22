@@ -62,7 +62,16 @@ impl<'a> Reader<'a> {
     /// point strictly backwards, which rules out loops; the pointer count is
     /// capped as a second line of defense.
     pub fn read_name(&mut self) -> Result<String> {
-        let mut labels: Vec<&[u8]> = Vec::new();
+        Ok(name::from_labels(&self.read_labels()?))
+    }
+
+    /// Like [`Reader::read_name`], but keeps the case of the name.
+    pub fn read_name_cased(&mut self) -> Result<String> {
+        Ok(name::from_labels_cased(&self.read_labels()?))
+    }
+
+    fn read_labels(&mut self) -> Result<Vec<&'a [u8]>> {
+        let mut labels: Vec<&'a [u8]> = Vec::new();
         let mut pos = self.pos;
         let mut jumped = false;
         let mut pointers = 0;
@@ -107,7 +116,7 @@ impl<'a> Reader<'a> {
         if !jumped {
             self.pos = pos;
         }
-        Ok(name::from_labels(&labels))
+        Ok(labels)
     }
 }
 
@@ -195,6 +204,15 @@ impl Writer {
             }
             self.write_u8(labels[i].len() as u8)?;
             self.write_bytes(&labels[i])?;
+        }
+        self.write_u8(0)
+    }
+
+    /// Writes a name uncompressed and in its original case.
+    pub fn write_name_cased(&mut self, name: &str) -> Result<()> {
+        for label in name::to_labels_cased(name)? {
+            self.write_u8(label.len() as u8)?;
+            self.write_bytes(&label)?;
         }
         self.write_u8(0)
     }
