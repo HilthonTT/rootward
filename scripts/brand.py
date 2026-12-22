@@ -1,7 +1,7 @@
 """Generate the project's brand art: logo, mark and README banner.
 
-The mark is a kitsune (fox) mask. The dot on its forehead is the root dot that ends every domain
-name. The wordmark is plain lowercase beside it.
+The mark is two branches that meet and run down to a dot: every lookup leads to the root, the dot
+that ends every domain name. The wordmark is plain lowercase beside it.
 
 The letters are real glyph outlines from Outfit SemiBold, so the SVGs need no fonts to display.
 Outfit is under the SIL Open Font License and is not stored in the repo. Only the Python
@@ -241,59 +241,17 @@ def svg(w: float, h: float, body: str, title: str) -> str:
 
 
 # ---- the mark --------------------------------------------------------------------
-# A kitsune mask on a 100-unit box. Only the left half is written down, as cubic curves
-# (control, control, end) running from the top centre to the bottom centre; the right half is
-# its mirror image. The eyes are holes, so the page shows through them on any background.
-Curve = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
-
-FACE_TOP = (50.0, 27.0)
-FACE: list[Curve] = [
-    ((44, 27), (38, 28), (33, 30)),  # brow, out to the ear
-    ((29, 18), (21, 7), (10, 1)),  # inner edge of the ear, up to its tip
-    ((4, 15), (2, 31), (5, 46)),  # outer edge of the ear, down to the cheek
-    ((8, 62), (19, 71), (31, 79)),  # cheek
-    ((38.5, 84), (38, 99), (50, 99)),  # muzzle, down to the chin
-]
-EYE = "M{0} 49 C{1} 48 {2} 52 {3} 61.5 C{4} 62.5 {5} 58.5 {0} 49 Z"
-EYE_X = (17, 27, 37, 42, 31, 21)
-EAR = "M{0} 13 C{1} 18 {2} 25 {3} 33 C{4} 35 {5} 39 {6} 43 C{7} 33 {8} 22 {0} 13 Z"
-EAR_X = (13.5, 19, 23.5, 26, 20, 15.5, 12, 10, 10.5)
-# Two brush strokes on each cheek.
-STROKES = (
-    ("M{0} 60.5 C{1} 65.5 {2} 68 {3} 68.5 C{4} 72 {5} 68.5 {0} 60.5 Z", (15.5, 20, 25, 33, 26, 18.5)),
-    ("M{0} 71.5 C{1} 74.5 {2} 76 {3} 76 C{4} 79.5 {5} 77.5 {0} 71.5 Z", (25, 28.5, 32.5, 38, 33.5, 28)),
-)
-DOT_Y, DOT = 43.0, 6.5  # the root dot, on the forehead
-NOSE = "M43.5 86 C46 84.5 54 84.5 56.5 86 C56 90 53 92.5 50 92.5 C47 92.5 44 90 43.5 86 Z"
+# Two branches that meet and run down to a dot, on a 100-unit box: names lead to the root.
+BRANCHES = "M13 11 C13 43 50 34 50 60 M87 11 C87 43 50 34 50 60"
+STROKE = 15.0
+DOT_Y, DOT = 86.0, 13.0  # the root dot
 
 
-def _face() -> str:
-    """The mask's outline: the left half, then the same curves mirrored and run backwards."""
-
-    def pt(x: float, y: float) -> str:
-        return f"{x:g} {y:g}"
-
-    left = [f"C{pt(*c1)} {pt(*c2)} {pt(*end)}" for c1, c2, end in FACE]
-    starts = [FACE_TOP] + [end for _, _, end in FACE[:-1]]
-    right = [
-        f"C{pt(100 - c2[0], c2[1])} {pt(100 - c1[0], c1[1])} {pt(100 - s[0], s[1])}"
-        for s, (c1, c2, _) in reversed(list(zip(starts, FACE)))
-    ]
-    return f"M{pt(*FACE_TOP)} {' '.join(left + right)} Z"
-
-
-def _pair(shape: str, xs: tuple[float, ...]) -> str:
-    """A shape on the left of the face and its mirror image on the right."""
-    return shape.format(*(f"{x:g}" for x in xs)) + " " + shape.format(*(f"{100 - x:g}" for x in xs))
-
-
-def symbol(face: str, paint: str) -> str:
-    """The mark in a 100 x 100 box: the mask in ``face``, its markings in ``paint``."""
-    strokes = " ".join(_pair(shape, xs) for shape, xs in STROKES)
+def symbol(line: str, dot: str) -> str:
+    """The mark in a 100 x 100 box: the branches in ``line``, the root dot in ``dot``."""
     return (
-        f'<path d="{_face()} {_pair(EYE, EYE_X)}" fill="{face}" fill-rule="evenodd"/>'
-        f'<path d="{_pair(EAR, EAR_X)} {strokes} {NOSE}" fill="{paint}"/>'
-        f'<circle cx="50" cy="{DOT_Y:g}" r="{DOT:g}" fill="{paint}"/>'
+        f'<path d="{BRANCHES}" fill="none" stroke="{line}" stroke-width="{STROKE:g}" stroke-linecap="round"/>'
+        f'<circle cx="50" cy="{DOT_Y:g}" r="{DOT:g}" fill="{dot}"/>'
     )
 
 
