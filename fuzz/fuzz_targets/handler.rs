@@ -6,9 +6,9 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, OnceLock};
 
-use kitsunedns_proto::{Message, zonefile};
-use kitsunedns_server::{Acl, Handler, Transport, Zone, ZoneSet};
 use libfuzzer_sys::fuzz_target;
+use rootward_proto::{Message, zonefile};
+use rootward_server::{Acl, Handler, Transport, Zone, ZoneSet};
 
 const ZONE: &str = include_str!("../../config/zones/example.internal.zone");
 

@@ -5,15 +5,15 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 
-use kitsunedns_proto::dnssec::Security;
-use kitsunedns_proto::header::HEADER_LEN;
-use kitsunedns_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD, peek_header};
-use kitsunedns_proto::time::serial_le;
-use kitsunedns_proto::types::{CLASS_IN, OPCODE_NOTIFY, OPCODE_QUERY};
-use kitsunedns_proto::{
+use rootward_proto::dnssec::Security;
+use rootward_proto::header::HEADER_LEN;
+use rootward_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD, peek_header};
+use rootward_proto::time::serial_le;
+use rootward_proto::types::{CLASS_IN, OPCODE_NOTIFY, OPCODE_QUERY};
+use rootward_proto::{
     Edns, ExtendedError, Header, Message, RData, Rcode, Record, RecordType, name,
 };
-use kitsunedns_resolver::Resolver;
+use rootward_resolver::Resolver;
 
 use crate::acl::Acl;
 use crate::authority::{Zone, ZoneSet};

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use kitsunedns_server::{Acl, Handler, ZoneConfig, ZoneManager, ZoneSource, load_zones};
+use rootward_server::{Acl, Handler, ZoneConfig, ZoneManager, ZoneSource, load_zones};
 
 fn zone_file(dir: &Path, origin: &str) -> ZoneConfig {
     let file = dir.join(format!("{origin}.zone"));

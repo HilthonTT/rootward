@@ -4,10 +4,10 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
-use kitsunedns_proto::types::OPCODE_NOTIFY;
-use kitsunedns_proto::{Error, Message, RData, Rcode, Record, RecordType, Result, name};
-use kitsunedns_resolver::client::{self, QueryOptions};
+use rootward_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::types::OPCODE_NOTIFY;
+use rootward_proto::{Error, Message, RData, Rcode, Record, RecordType, Result, name};
+use rootward_resolver::client::{self, QueryOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout_at};

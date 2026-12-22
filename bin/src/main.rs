@@ -1,4 +1,4 @@
-//! kitsunedns: a concurrent, caching, DNSSEC-validating recursive resolver and
+//! rootward: a concurrent, caching, DNSSEC-validating recursive resolver and
 //! authoritative DNS server.
 
 mod config;
@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use data_encoding::HEXLOWER_PERMISSIVE;
-use kitsunedns_proto::dnssec::now;
-use kitsunedns_proto::dnssec::sign::{Denial, sign_zone_with};
-use kitsunedns_proto::{RData, Record, name, zonefile};
-use kitsunedns_resolver::Resolver;
-use kitsunedns_server::{
+use rootward_proto::dnssec::now;
+use rootward_proto::dnssec::sign::{Denial, sign_zone_with};
+use rootward_proto::{RData, Record, name, zonefile};
+use rootward_resolver::Resolver;
+use rootward_server::{
     Acl, CertStore, Handler, RateLimiter, Server, Zone, ZoneManager, load_zones, signing,
 };
 
@@ -23,7 +23,7 @@ use crate::config::Config;
 #[command(version, about, long_about = None)]
 struct Cli {
     /// Configuration file (defaults are used when omitted).
-    #[arg(short, long, global = true, env = "KITSUNEDNS_CONFIG")]
+    #[arg(short, long, global = true, env = "ROOTWARD_CONFIG")]
     config: Option<PathBuf>,
 
     /// Validate the configuration and zone files, then exit.
@@ -304,9 +304,9 @@ fn sign_zone_command(
     Zone::new(&origin, signed.clone())?;
 
     let mut output = format!(
-        "; Signed by kitsunedns {} on {} (valid {} days). Do not edit; re-sign instead.\n",
+        "; Signed by rootward {} on {} (valid {} days). Do not edit; re-sign instead.\n",
         env!("CARGO_PKG_VERSION"),
-        kitsunedns_proto::time::format_timestamp(now()),
+        rootward_proto::time::format_timestamp(now()),
         validity_days
     );
     for rec in &signed {

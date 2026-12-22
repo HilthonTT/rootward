@@ -2,8 +2,8 @@
 //! decode back to the same name.
 #![no_main]
 
-use kitsunedns_proto::name;
 use libfuzzer_sys::fuzz_target;
+use rootward_proto::name;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {

@@ -1,6 +1,6 @@
 [package]
-name = "kitsunedns-proto"
-description = "DNS wire protocol and DNSSEC primitives for the kitsunedns DNS server"
+name = "rootward-proto"
+description = "DNS wire protocol and DNSSEC primitives for the rootward DNS server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

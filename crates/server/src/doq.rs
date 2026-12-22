@@ -5,9 +5,9 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kitsunedns_proto::header::HEADER_LEN;
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
 use quinn::{Connection, RecvStream, SendStream, VarInt};
+use rootward_proto::header::HEADER_LEN;
+use rootward_proto::message::MAX_MESSAGE_LEN;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 

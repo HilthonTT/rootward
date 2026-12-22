@@ -1,4 +1,4 @@
-//! DNS wire protocol and DNSSEC primitives for kitsunedns.
+//! DNS wire protocol and DNSSEC primitives for rootward.
 //!
 //! Names are kept in normalized presentation form throughout (see [`name`]).
 

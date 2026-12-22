@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use kitsunedns_proto::dnssec::{Security, denial};
-use kitsunedns_proto::{RData, Rcode, Record, RecordType, name};
+use rootward_proto::dnssec::{Security, denial};
+use rootward_proto::{RData, Rcode, Record, RecordType, name};
 
 use crate::cache::CachedAnswer;
 
@@ -264,7 +264,7 @@ fn common_suffix(a: &str, b: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use kitsunedns_proto::rdata::Soa;
+    use rootward_proto::rdata::Soa;
 
     use super::*;
 

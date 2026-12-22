@@ -1,5 +1,5 @@
-//! The kitsunedns DNS server: authoritative zones, recursion via
-//! [`kitsunedns_resolver`], and concurrent UDP/TCP transports.
+//! The rootward DNS server: authoritative zones, recursion via
+//! [`rootward_resolver`], and concurrent UDP/TCP transports.
 
 pub mod acl;
 pub mod authority;

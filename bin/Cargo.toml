@@ -1,5 +1,5 @@
 [package]
-name = "kitsunedns"
+name = "rootward"
 description = "A concurrent, caching, DNSSEC-validating recursive resolver and authoritative DNS server"
 version.workspace = true
 edition.workspace = true
@@ -12,13 +12,13 @@ keywords = ["dns", "dnssec", "resolver", "nameserver", "server"]
 categories = ["network-programming", "command-line-utilities"]
 
 [[bin]]
-name = "kitsunedns"
+name = "rootward"
 path = "src/main.rs"
 
 [dependencies]
-kitsunedns-proto.workspace = true
-kitsunedns-resolver.workspace = true
-kitsunedns-server.workspace = true
+rootward-proto.workspace = true
+rootward-resolver.workspace = true
+rootward-server.workspace = true
 clap.workspace = true
 data-encoding.workspace = true
 rustls-pki-types.workspace = true

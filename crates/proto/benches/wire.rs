@@ -4,8 +4,8 @@ use std::hint::black_box;
 use std::net::Ipv4Addr;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
-use kitsunedns_proto::{Edns, Message, RData, Record, RecordType, zonefile};
+use rootward_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::{Edns, Message, RData, Record, RecordType, zonefile};
 
 /// A typical answer: four addresses, with EDNS.
 fn response() -> Message {

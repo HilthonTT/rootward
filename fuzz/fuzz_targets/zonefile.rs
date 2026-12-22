@@ -2,8 +2,8 @@
 //! presentation format, and that text must parse back to the same record.
 #![no_main]
 
-use kitsunedns_proto::zonefile;
 use libfuzzer_sys::fuzz_target;
+use rootward_proto::zonefile;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {

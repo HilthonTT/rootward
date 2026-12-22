@@ -336,64 +336,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kitsunedns-fuzz"
-version = "0.0.0"
-dependencies = [
- "kitsunedns-proto",
- "kitsunedns-server",
- "libfuzzer-sys",
- "tokio",
-]
-
-[[package]]
-name = "kitsunedns-proto"
-version = "0.2.0"
-dependencies = [
- "data-encoding",
- "ring",
- "thiserror",
-]
-
-[[package]]
-name = "kitsunedns-resolver"
-version = "0.2.0"
-dependencies = [
- "bytes",
- "http-body-util",
- "hyper",
- "hyper-util",
- "kitsunedns-proto",
- "rand",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
-name = "kitsunedns-server"
-version = "0.2.0"
-dependencies = [
- "bytes",
- "data-encoding",
- "http-body-util",
- "hyper",
- "hyper-util",
- "kitsunedns-proto",
- "kitsunedns-resolver",
- "quinn",
- "quinn-udp",
- "rand",
- "rustls",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -568,6 +510,64 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rootward-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "rootward-proto",
+ "rootward-server",
+ "tokio",
+]
+
+[[package]]
+name = "rootward-proto"
+version = "0.2.0"
+dependencies = [
+ "data-encoding",
+ "ring",
+ "thiserror",
+]
+
+[[package]]
+name = "rootward-resolver"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rand",
+ "rootward-proto",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
+name = "rootward-server"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "quinn",
+ "quinn-udp",
+ "rand",
+ "rootward-proto",
+ "rootward-resolver",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]

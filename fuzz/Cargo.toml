@@ -1,5 +1,5 @@
 [package]
-name = "kitsunedns-fuzz"
+name = "rootward-fuzz"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -10,8 +10,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-kitsunedns-proto = { path = "../crates/proto" }
-kitsunedns-server = { path = "../crates/server" }
+rootward-proto = { path = "../crates/proto" }
+rootward-server = { path = "../crates/server" }
 tokio = { version = "1", features = ["rt"] }
 
 # Kept out of the main workspace: it needs nightly and cargo-fuzz.

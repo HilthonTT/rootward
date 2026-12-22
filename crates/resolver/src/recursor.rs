@@ -7,12 +7,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use kitsunedns_proto::dnssec::{Security, anchors};
-use kitsunedns_proto::rdata::Ds;
-use kitsunedns_proto::{
+use rand::seq::SliceRandom;
+use rootward_proto::dnssec::{Security, anchors};
+use rootward_proto::rdata::Ds;
+use rootward_proto::{
     Error, ExtendedError, Message, RData, Rcode, Record, RecordType, Result, name,
 };
-use rand::seq::SliceRandom;
 use tokio::task::JoinSet;
 
 use crate::aggressive::NsecCache;

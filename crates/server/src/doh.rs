@@ -11,8 +11,8 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::header::{CACHE_CONTROL, CONTENT_TYPE};
 use hyper::{Method, Request, Response, StatusCode};
-use kitsunedns_proto::Message;
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::Message;
+use rootward_proto::message::MAX_MESSAGE_LEN;
 
 use crate::handler::{Handler, Transport};
 

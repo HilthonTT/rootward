@@ -5,9 +5,9 @@ use std::hint::black_box;
 use std::net::IpAddr;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
-use kitsunedns_proto::{Edns, Message, RecordType, zonefile};
-use kitsunedns_server::{Acl, Handler, Transport, Zone, ZoneSet};
+use rootward_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::{Edns, Message, RecordType, zonefile};
+use rootward_server::{Acl, Handler, Transport, Zone, ZoneSet};
 
 const ZONE: &str = "$ORIGIN example.test.
 $TTL 300

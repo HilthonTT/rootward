@@ -8,8 +8,8 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
-use kitsunedns_proto::{Edns, Error, Message, Rcode, RecordType, Result};
+use rootward_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::{Edns, Error, Message, Rcode, RecordType, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::time::{Instant, timeout, timeout_at};

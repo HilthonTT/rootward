@@ -5,9 +5,9 @@ mod common;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
-use kitsunedns_proto::{Message, Rcode, RecordType};
-use kitsunedns_server::{Server, ServerConfig};
+use rootward_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::{Message, Rcode, RecordType};
+use rootward_server::{Server, ServerConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 

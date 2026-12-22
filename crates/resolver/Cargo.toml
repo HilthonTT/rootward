@@ -1,6 +1,6 @@
 [package]
-name = "kitsunedns-resolver"
-description = "Caching, DNSSEC-validating recursive resolver used by the kitsunedns DNS server"
+name = "rootward-resolver"
+description = "Caching, DNSSEC-validating recursive resolver used by the rootward DNS server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ keywords = ["dns", "dnssec"]
 categories = ["network-programming"]
 
 [dependencies]
-kitsunedns-proto.workspace = true
+rootward-proto.workspace = true
 rand.workspace = true
 tokio.workspace = true
 tracing.workspace = true

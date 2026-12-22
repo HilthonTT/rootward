@@ -12,8 +12,8 @@ use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::header::CONTENT_TYPE;
 use hyper::{Method, Request, Response, StatusCode};
-use kitsunedns_proto::Rcode;
-use kitsunedns_proto::dnssec::Security;
+use rootward_proto::Rcode;
+use rootward_proto::dnssec::Security;
 use tokio::net::TcpListener;
 
 use crate::handler::{Handler, Transport};
@@ -138,15 +138,15 @@ impl Text {
     fn family(&mut self, name: &str, kind: &str, help: &str) {
         let _ = writeln!(
             self.0,
-            "# HELP kitsunedns_{name} {help}\n# TYPE kitsunedns_{name} {kind}"
+            "# HELP rootward_{name} {help}\n# TYPE rootward_{name} {kind}"
         );
     }
 
     fn sample(&mut self, name: &str, labels: &str, value: u64) {
         if labels.is_empty() {
-            let _ = writeln!(self.0, "kitsunedns_{name} {value}");
+            let _ = writeln!(self.0, "rootward_{name} {value}");
         } else {
-            let _ = writeln!(self.0, "kitsunedns_{name}{{{labels}}} {value}");
+            let _ = writeln!(self.0, "rootward_{name}{{{labels}}} {value}");
         }
     }
 

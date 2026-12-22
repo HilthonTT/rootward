@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
-    <img src="assets/brand/logo.svg" alt="kitsune-dns" width="480">
+    <img src="assets/brand/logo.svg" alt="rootward" width="480">
   </picture>
 </p>
 
@@ -28,7 +28,7 @@
 
 ```sh
 cargo build --release
-./target/release/kitsunedns --config config/kitsunedns.toml
+./target/release/rootward --config config/rootward.toml
 ```
 
 In another terminal:
@@ -39,13 +39,13 @@ dig @127.0.0.1 -p 2053 www.example.internal     # authoritative (flags: aa)
 dig @127.0.0.1 -p 2053 dnssec-failed.org        # SERVFAIL: broken DNSSEC
 ```
 
-Without `--config`, kitsunedns runs as a validating recursive resolver on `127.0.0.1:2053`.
+Without `--config`, rootward runs as a validating recursive resolver on `127.0.0.1:2053`.
 
 ## Documentation
 
 | | |
 | --- | --- |
-| [Features](docs/features.md) | Everything kitsunedns does, with the RFCs, and its known limitations |
+| [Features](docs/features.md) | Everything rootward does, with the RFCs, and its known limitations |
 | [Configuration](docs/configuration.md) | The config file, reloading it, and the open-resolver warning |
 | [Hosting zones](docs/zones.md) | Zone files, DNSSEC signing, primaries and secondaries |
 | [Encrypted DNS](docs/encrypted-dns.md) | DoT, DoH and DoQ listeners and certificates |

@@ -1,20 +1,20 @@
 [Unit]
-Description=kitsunedns DNS server
+Description=rootward DNS server
 Documentation=https://github.com/HilthonTT/federation
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/kitsunedns --config /etc/kitsunedns/kitsunedns.toml
+ExecStart=/usr/local/bin/rootward --config /etc/rootward/rootward.toml
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 Environment=RUST_LOG=info
 
-# The one writable place: /var/lib/kitsunedns, for online-signing keys and
+# The one writable place: /var/lib/rootward, for online-signing keys and
 # serials and for saved copies of secondary zones. Point dnssec.keys and
 # secondary zone files there. With DynamicUser, a TLS key must be readable by
 # the service: copy it there too, or pass it in with LoadCredential=.
-StateDirectory=kitsunedns
+StateDirectory=rootward
 StateDirectoryMode=0700
 
 # Bind port 53 without running as root.

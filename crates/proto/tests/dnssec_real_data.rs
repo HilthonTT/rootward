@@ -1,9 +1,9 @@
 //! DNSSEC verification against real, captured root zone data.
 
-use kitsunedns_proto::dnssec::{anchors, crypto, verify};
-use kitsunedns_proto::rdata::{Dnskey, RData, Rrsig};
-use kitsunedns_proto::time::parse_timestamp;
-use kitsunedns_proto::{Record, RecordType, zonefile};
+use rootward_proto::dnssec::{anchors, crypto, verify};
+use rootward_proto::rdata::{Dnskey, RData, Rrsig};
+use rootward_proto::time::parse_timestamp;
+use rootward_proto::{Record, RecordType, zonefile};
 
 fn load(path: &str) -> Vec<Record> {
     let text = std::fs::read_to_string(path).unwrap();

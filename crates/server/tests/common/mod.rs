@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use kitsunedns_proto::zonefile;
-use kitsunedns_resolver::{Resolver, ResolverConfig, Upstream};
-use kitsunedns_server::{Acl, Handler, Zone, ZoneSet};
+use rootward_proto::zonefile;
+use rootward_resolver::{Resolver, ResolverConfig, Upstream};
+use rootward_server::{Acl, Handler, Zone, ZoneSet};
 use tokio::net::UdpSocket;
 
 const ZONE: &str =

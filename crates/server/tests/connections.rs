@@ -4,9 +4,9 @@ mod common;
 
 use std::time::Duration;
 
-use kitsunedns_proto::{Message, RecordType};
-use kitsunedns_resolver::client::tcp_exchange;
-use kitsunedns_server::{Server, ServerConfig};
+use rootward_proto::{Message, RecordType};
+use rootward_resolver::client::tcp_exchange;
+use rootward_server::{Server, ServerConfig};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 

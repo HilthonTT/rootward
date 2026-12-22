@@ -18,13 +18,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use kitsunedns_proto::dnssec::sign::{Denial, SigningKey, sign_zone_with};
-use kitsunedns_proto::dnssec::{Security, now};
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
-use kitsunedns_proto::{Edns, ExtendedError, Message, RData, Rcode, Record, RecordType, zonefile};
-use kitsunedns_resolver::Answer;
-use kitsunedns_resolver::{Resolver, ResolverConfig};
-use kitsunedns_server::{Acl, Handler, Server, ServerConfig, Zone, ZoneSet};
+use rootward_proto::dnssec::sign::{Denial, SigningKey, sign_zone_with};
+use rootward_proto::dnssec::{Security, now};
+use rootward_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::{Edns, ExtendedError, Message, RData, Rcode, Record, RecordType, zonefile};
+use rootward_resolver::Answer;
+use rootward_resolver::{Resolver, ResolverConfig};
+use rootward_server::{Acl, Handler, Server, ServerConfig, Zone, ZoneSet};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 
@@ -185,7 +185,7 @@ async fn serve_proof_stripper(addr: SocketAddr, upstream: SocketAddr) {
                 continue;
             };
             let Ok(mut resp) =
-                kitsunedns_resolver::client::udp_exchange(upstream, &query, Duration::from_secs(1))
+                rootward_resolver::client::udp_exchange(upstream, &query, Duration::from_secs(1))
                     .await
             else {
                 continue;
@@ -227,7 +227,7 @@ async fn serve_logging_proxy(
             seen.lock().unwrap().push((q.name.clone(), q.qtype));
             let socket = socket.clone();
             tokio::spawn(async move {
-                if let Ok(resp) = kitsunedns_resolver::client::udp_exchange(
+                if let Ok(resp) = rootward_resolver::client::udp_exchange(
                     upstream,
                     &query,
                     Duration::from_secs(1),
@@ -249,7 +249,7 @@ struct World {
     recursive: SocketAddr,
     example_server: SocketAddr,
     port: u16,
-    root_anchor: kitsunedns_proto::rdata::Ds,
+    root_anchor: rootward_proto::rdata::Ds,
 }
 
 async fn build_world() -> World {

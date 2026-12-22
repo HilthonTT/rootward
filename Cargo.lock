@@ -645,78 +645,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kitsunedns"
-version = "0.2.0"
-dependencies = [
- "clap",
- "data-encoding",
- "kitsunedns-proto",
- "kitsunedns-resolver",
- "kitsunedns-server",
- "rustls-pki-types",
- "serde",
- "tempfile",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "kitsunedns-proto"
-version = "0.2.0"
-dependencies = [
- "criterion",
- "data-encoding",
- "ring",
- "thiserror",
-]
-
-[[package]]
-name = "kitsunedns-resolver"
-version = "0.2.0"
-dependencies = [
- "bytes",
- "criterion",
- "http-body-util",
- "hyper",
- "hyper-util",
- "kitsunedns-proto",
- "rand",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "kitsunedns-server"
-version = "0.2.0"
-dependencies = [
- "bytes",
- "criterion",
- "data-encoding",
- "http-body-util",
- "hyper",
- "hyper-util",
- "kitsunedns-proto",
- "kitsunedns-resolver",
- "quinn",
- "quinn-udp",
- "rand",
- "rcgen",
- "rustls",
- "rustls-pki-types",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1057,6 +985,78 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rootward"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "data-encoding",
+ "rootward-proto",
+ "rootward-resolver",
+ "rootward-server",
+ "rustls-pki-types",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "rootward-proto"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "data-encoding",
+ "ring",
+ "thiserror",
+]
+
+[[package]]
+name = "rootward-resolver"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rand",
+ "rootward-proto",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "rootward-server"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "data-encoding",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "quinn",
+ "quinn-udp",
+ "rand",
+ "rcgen",
+ "rootward-proto",
+ "rootward-resolver",
+ "rustls",
+ "rustls-pki-types",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]

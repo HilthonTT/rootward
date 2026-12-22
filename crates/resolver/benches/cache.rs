@@ -4,9 +4,9 @@ use std::hint::black_box;
 use std::net::Ipv4Addr;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use kitsunedns_proto::dnssec::Security;
-use kitsunedns_proto::{RData, Rcode, Record, RecordType};
-use kitsunedns_resolver::{Cache, CacheConfig, CachedAnswer};
+use rootward_proto::dnssec::Security;
+use rootward_proto::{RData, Rcode, Record, RecordType};
+use rootward_resolver::{Cache, CacheConfig, CachedAnswer};
 
 const ENTRIES: usize = 10_000;
 

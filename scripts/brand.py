@@ -393,7 +393,7 @@ def compress(png: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--font", required=True, help="Outfit SemiBold TTF (static)")
-    ap.add_argument("--name", default="kitsune-dns", help="the wordmark")
+    ap.add_argument("--name", default="rootward", help="the wordmark")
     ap.add_argument("--out", default="assets/brand")
     ap.add_argument("--png", action="store_true", help="also render PNGs")
     ap.add_argument("--browser", default="chromium", help="Chrome, Edge or Chromium binary for --png")

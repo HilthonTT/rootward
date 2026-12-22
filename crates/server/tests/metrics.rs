@@ -4,10 +4,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kitsunedns_proto::message::MAX_MESSAGE_LEN;
-use kitsunedns_proto::{Message, RecordType, zonefile};
-use kitsunedns_resolver::client::{tcp_exchange, udp_exchange};
-use kitsunedns_server::{
+use rootward_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::{Message, RecordType, zonefile};
+use rootward_resolver::client::{tcp_exchange, udp_exchange};
+use rootward_server::{
     Acl, Handler, RateLimitConfig, RateLimiter, Server, ServerConfig, Zone, ZoneSet,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -98,27 +98,21 @@ async fn metrics_endpoint_counts_queries() {
         head.to_lowercase()
             .contains("content-type: text/plain; version=0.0.4")
     );
+    assert_eq!(value(&body, "rootward_queries_total{transport=\"udp\"}"), 6);
+    assert_eq!(value(&body, "rootward_queries_total{transport=\"tcp\"}"), 3);
     assert_eq!(
-        value(&body, "kitsunedns_queries_total{transport=\"udp\"}"),
-        6
-    );
-    assert_eq!(
-        value(&body, "kitsunedns_queries_total{transport=\"tcp\"}"),
-        3
-    );
-    assert_eq!(
-        value(&body, "kitsunedns_responses_total{rcode=\"NXDOMAIN\"}"),
+        value(&body, "rootward_responses_total{rcode=\"NXDOMAIN\"}"),
         1
     );
     assert_eq!(
-        value(&body, "kitsunedns_zone_transfers_total{result=\"refused\"}"),
+        value(&body, "rootward_zone_transfers_total{result=\"refused\"}"),
         1
     );
-    assert!(value(&body, "kitsunedns_rate_limited_total{action=\"drop\"}") >= 3);
-    assert_eq!(value(&body, "kitsunedns_zones"), 1);
-    assert!(body.contains("# TYPE kitsunedns_queries_total counter"));
+    assert!(value(&body, "rootward_rate_limited_total{action=\"drop\"}") >= 3);
+    assert_eq!(value(&body, "rootward_zones"), 1);
+    assert!(body.contains("# TYPE rootward_queries_total counter"));
     assert!(
-        !body.contains("kitsunedns_cache_entries"),
+        !body.contains("rootward_cache_entries"),
         "no resolver, no resolver metrics"
     );
 

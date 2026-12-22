@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use kitsunedns_proto::time::serial_le;
-use kitsunedns_proto::{Record, name, zonefile};
+use rootward_proto::time::serial_le;
+use rootward_proto::{Record, name, zonefile};
 use tokio::time::Instant;
 
 use crate::acl::Acl;

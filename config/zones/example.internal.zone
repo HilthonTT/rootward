@@ -1,5 +1,5 @@
-; Example zone served authoritatively by kitsunedns.
-; Sign it with:  kitsunedns sign-zone --origin example.internal \
+; Example zone served authoritatively by rootward.
+; Sign it with:  rootward sign-zone --origin example.internal \
 ;                  --zone config/zones/example.internal.zone --keys keys/ \
 ;                  --out config/zones/example.internal.signed.zone
 $ORIGIN example.internal.

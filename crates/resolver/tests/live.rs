@@ -1,9 +1,9 @@
 //! Resolution against the real internet. Run with:
-//! `cargo test -p kitsunedns-resolver --test live -- --ignored --nocapture`
+//! `cargo test -p rootward-resolver --test live -- --ignored --nocapture`
 
-use kitsunedns_proto::dnssec::Security;
-use kitsunedns_proto::{Rcode, RecordType};
-use kitsunedns_resolver::{Resolver, ResolverConfig, Upstream};
+use rootward_proto::dnssec::Security;
+use rootward_proto::{Rcode, RecordType};
+use rootward_resolver::{Resolver, ResolverConfig, Upstream};
 
 async fn check(r: &Resolver, name: &str, qtype: RecordType) -> (Rcode, Security, usize) {
     let a = r

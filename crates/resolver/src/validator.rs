@@ -6,9 +6,9 @@
 
 use std::time::{Duration, Instant};
 
-use kitsunedns_proto::dnssec::{Security, crypto, denial, now, verify};
-use kitsunedns_proto::rdata::{Dnskey, Ds, Rrsig};
-use kitsunedns_proto::{ExtendedError, RData, Rcode, Record, RecordType, name};
+use rootward_proto::dnssec::{Security, crypto, denial, now, verify};
+use rootward_proto::rdata::{Dnskey, Ds, Rrsig};
+use rootward_proto::{ExtendedError, RData, Rcode, Record, RecordType, name};
 
 use crate::recursor::{Ctx, Resolver};
 

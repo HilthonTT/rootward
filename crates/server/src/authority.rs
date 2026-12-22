@@ -6,8 +6,8 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use kitsunedns_proto::dnssec::denial;
-use kitsunedns_proto::{RData, Rcode, Record, RecordType, name, zonefile};
+use rootward_proto::dnssec::denial;
+use rootward_proto::{RData, Rcode, Record, RecordType, name, zonefile};
 
 use crate::acl::Acl;
 
@@ -64,7 +64,7 @@ impl Zone {
                     name::fqdn(&origin)
                 ));
             }
-            if rec.class != kitsunedns_proto::types::CLASS_IN {
+            if rec.class != rootward_proto::types::CLASS_IN {
                 return Err(format!(
                     "{}: only class IN is supported",
                     name::fqdn(&rec.name)
@@ -483,7 +483,7 @@ impl Zone {
 
     fn nsec3_where(
         &self,
-        pred: impl Fn(&Record, &kitsunedns_proto::rdata::Nsec3) -> bool,
+        pred: impl Fn(&Record, &rootward_proto::rdata::Nsec3) -> bool,
     ) -> Vec<Record> {
         let mut out = Vec::new();
         for rec in self.all_of(RecordType::NSEC3) {
