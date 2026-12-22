@@ -125,6 +125,9 @@ pub(crate) struct Ctx {
     queries: u32,
     /// A background refresh: this question skips the cache once.
     refresh: Option<(String, RecordType)>,
+    /// This request ran into its own query budget or nesting limit, so a
+    /// validation failure says nothing about the zone and isn't cached.
+    pub(crate) exhausted: bool,
     /// The first DNSSEC failure seen, reported as an Extended DNS Error.
     bogus_reason: Option<ExtendedError>,
 }
@@ -156,21 +159,26 @@ type InFlightMap = Mutex<HashMap<(String, RecordType), Arc<InFlight>>>;
 struct InflightGuard<'a> {
     map: &'a InFlightMap,
     key: (String, RecordType),
-    cell: Arc<InFlight>,
+    /// Taken on drop.
+    cell: Option<Arc<InFlight>>,
 }
 
 impl Drop for InflightGuard<'_> {
     fn drop(&mut self) {
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(cell) = self.cell.take() else {
+            return;
+        };
         // References: the map's, this guard's and one per other waiter.
-        let last_waiter = Arc::strong_count(&self.cell) <= 2;
-        if map
-            .get(&self.key)
-            .is_some_and(|c| Arc::ptr_eq(c, &self.cell))
-            && (self.cell.initialized() || last_waiter)
+        let last_waiter = Arc::strong_count(&cell) <= 2;
+        if map.get(&self.key).is_some_and(|c| Arc::ptr_eq(c, &cell))
+            && (cell.initialized() || last_waiter)
         {
             map.remove(&self.key);
         }
+        // Given up before the lock is, so the next guard counts right.
+        drop(cell);
+        drop(map);
     }
 }
 
@@ -273,14 +281,20 @@ impl Resolver {
         }
         Counters::bump(&self.counters.cache_misses);
         match self.coalesced(qname.clone(), qtype, false).await {
-            Err(e) => match self.cache.get_stale(&qname, qtype) {
-                Some(stale) => {
-                    tracing::debug!(qname = %name::fqdn(&qname), %qtype, error = %e, "serving stale answer");
-                    Counters::bump(&self.counters.stale_served);
-                    Ok(stale)
+            // Internal lookups cache data they didn't validate: never serve
+            // that to a client.
+            Err(e) => {
+                match self.cache.get_stale(&qname, qtype).filter(|a| {
+                    !self.config.dnssec_validation || a.security != Security::Indeterminate
+                }) {
+                    Some(stale) => {
+                        tracing::debug!(qname = %name::fqdn(&qname), %qtype, error = %e, "serving stale answer");
+                        Counters::bump(&self.counters.stale_served);
+                        Ok(stale)
+                    }
+                    None => Err(e),
                 }
-                None => Err(e),
-            },
+            }
             ok => ok,
         }
     }
@@ -326,12 +340,15 @@ impl Resolver {
         // waiting on it goes away (a cancelled request must not leave an
         // orphaned entry behind). If the task doing the work is cancelled
         // while others wait, one of the waiters takes over.
-        let _guard = InflightGuard {
+        let guard = InflightGuard {
             map: &self.inflight,
             key,
-            cell: cell.clone(),
+            cell: Some(cell),
         };
-        let result = cell
+        let result = guard
+            .cell
+            .as_ref()
+            .expect("taken on drop only")
             .get_or_init(|| async {
                 let mut ctx = Ctx {
                     refresh: refresh.then(|| (qname.clone(), qtype)),
@@ -356,6 +373,7 @@ impl Resolver {
     ) -> BoxFut<'a, Result<Answer>> {
         Box::pin(async move {
             if depth > MAX_DEPTH {
+                ctx.exhausted = true;
                 return Err(Error::Resolve("resolution nested too deeply".into()));
             }
             let validate = validate && self.config.dnssec_validation;
@@ -387,7 +405,9 @@ impl Resolver {
                 qname = %name::fqdn(&qname), %qtype, rcode = %answer.rcode,
                 security = %answer.security, "resolved"
             );
-            self.cache.insert(&qname, qtype, answer.clone());
+            if !(ctx.exhausted && answer.security == Security::Bogus) {
+                self.cache.insert(&qname, qtype, answer.clone());
+            }
             if validate && self.config.aggressive_nsec {
                 self.nsec_cache.insert(&answer);
             }
@@ -516,6 +536,7 @@ impl Resolver {
     ) -> Result<()> {
         ctx.queries += 1;
         if ctx.queries > self.config.max_queries_per_request {
+            ctx.exhausted = true;
             return Err(Error::Resolve("query budget exhausted".into()));
         }
         Counters::bump(&self.counters.upstream_queries);
@@ -832,7 +853,14 @@ impl Resolver {
         });
         let has_soa = msg.authorities.iter().any(|r| r.rtype() == RecordType::SOA);
         // The chain leaves the responding zone: continue resolving the target.
-        let chase = current != qname && !ends_in_data && rcode == Rcode::NOERROR && !has_soa;
+        // Whatever the server says about a name outside its zone (its rcode is
+        // about the end of the chain, RFC 6604) doesn't count.
+        let left_zone = zone
+            .as_deref()
+            .is_some_and(|z| !name::is_subdomain(&current, z));
+        let chase = current != qname
+            && !ends_in_data
+            && (left_zone || (rcode == Rcode::NOERROR && !has_soa));
         let negative = !ends_in_data && !chase;
 
         let mut authorities: Vec<Record> = if negative {
@@ -889,6 +917,10 @@ impl Resolver {
             security = security.and(next.security);
         }
 
+        if security == Security::Secure {
+            cap_to_signatures(&mut answers);
+            cap_to_signatures(&mut authorities);
+        }
         let ede = (security == Security::Bogus).then(|| {
             ctx.bogus_reason
                 .clone()
@@ -901,6 +933,37 @@ impl Resolver {
             security,
             ede,
         })
+    }
+}
+
+/// Validated records live no longer than their signature allows: neither its
+/// original TTL nor its expiration (RFC 4035 section 5.3.3).
+fn cap_to_signatures(records: &mut [Record]) {
+    let now = rootward_proto::dnssec::now();
+    let caps: Vec<(String, RecordType, u32)> = records
+        .iter()
+        .filter_map(|r| match &r.rdata {
+            RData::RRSIG(s) => {
+                // An expired signature isn't the one that was validated: a
+                // zone may keep it beside a newer one for a while.
+                let left = s.expiration.wrapping_sub(now) as i32;
+                let cap = r.ttl.min(s.original_ttl).min(left.max(0) as u32);
+                (left > 0).then(|| (r.name.clone(), s.type_covered, cap))
+            }
+            _ => None,
+        })
+        .collect();
+    for r in records {
+        let covered = match &r.rdata {
+            RData::RRSIG(s) => s.type_covered,
+            other => other.rtype(),
+        };
+        for (_, _, cap) in caps
+            .iter()
+            .filter(|(n, t, _)| *n == r.name && *t == covered)
+        {
+            r.ttl = r.ttl.min(*cap);
+        }
     }
 }
 
@@ -1259,6 +1322,22 @@ mod tests {
         assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(resolver.stats().prefetches, 1);
         assert_eq!(resolver.stats().cache_hits, 1);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_lookup_leaves_nothing_behind() {
+        let forwarder = slow_forwarder(Arc::default()).await;
+        let resolver = Arc::new(Resolver::new(ResolverConfig {
+            forwarders: vec![forwarder.into()],
+            dnssec_validation: false,
+            ..ResolverConfig::default()
+        }));
+        let r = resolver.clone();
+        let task = tokio::spawn(async move { r.resolve("x.test", RecordType::A).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        task.abort();
+        assert!(task.await.is_err());
+        assert!(resolver.inflight.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

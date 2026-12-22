@@ -55,6 +55,12 @@ All notable changes to this project are documented here. The format follows
 - UDP referrals that lose the addresses of name servers inside the delegated zone set TC, so clients retry over TCP (RFC 9471).
 - CDS and CDNSKEY records are signed with the key-signing key, as parents require (RFC 7344 section 4.1).
 - SOA timers of 2^31 and above are accepted in zone files. A secondary could save such a zone but not load it again.
+- A request that ran out of its query budget during DNSSEC validation marked the zone as bogus for every client. Its failure is no longer cached.
+- Serve-stale never returns data that wasn't validated, such as name server addresses cached by internal lookups.
+- A CNAME to a missing name in another signed zone on the same server resolves to NXDOMAIN instead of SERVFAIL.
+- Negative answers behind a CNAME are cached for the shorter of the CNAME's TTL and the SOA's negative TTL.
+- Validated answers are cached no longer than their signatures allow (RFC 4035 section 5.3.3).
+- Lookups cancelled by their only client no longer stay in the table of running lookups.
 
 ## [0.2.0] - 2026-12-16
 

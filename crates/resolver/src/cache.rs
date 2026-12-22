@@ -228,23 +228,27 @@ impl Cache {
     }
 
     fn ttl_for(&self, answer: &CachedAnswer) -> Option<u32> {
-        let positive = !answer.answers.is_empty() && answer.rcode == Rcode::NOERROR;
-        let ttl = if positive {
-            answer
-                .answers
-                .iter()
-                .map(|r| r.ttl)
-                .min()?
-                .min(self.config.max_ttl)
-        } else if matches!(answer.rcode, Rcode::NOERROR | Rcode::NXDOMAIN) {
-            // RFC 2308: negative TTL is min(SOA TTL, SOA MINIMUM).
-            let soa = answer.authorities.iter().find_map(|r| match &r.rdata {
-                rootward_proto::RData::SOA(s) => Some(r.ttl.min(s.minimum)),
-                _ => None,
-            })?;
-            soa.min(self.config.max_negative_ttl)
-        } else {
+        if !matches!(answer.rcode, Rcode::NOERROR | Rcode::NXDOMAIN) {
             return None;
+        }
+        let records = answer
+            .answers
+            .iter()
+            .map(|r| r.ttl.min(self.config.max_ttl))
+            .min();
+        // RFC 2308: negative TTL is min(SOA TTL, SOA MINIMUM).
+        let negative = answer.authorities.iter().find_map(|r| match &r.rdata {
+            rootward_proto::RData::SOA(s) => {
+                Some(r.ttl.min(s.minimum).min(self.config.max_negative_ttl))
+            }
+            _ => None,
+        });
+        let ttl = match (records, negative) {
+            // A CNAME chain ending in a negative answer: both parts expire.
+            (Some(records), Some(negative)) => records.min(negative),
+            (Some(records), None) if answer.rcode == Rcode::NOERROR => records,
+            (None, Some(negative)) => negative,
+            _ => return None,
         };
         let ttl = ttl.max(self.config.min_ttl);
         Some(if answer.security == Security::Bogus {
@@ -318,6 +322,38 @@ mod tests {
             ..answer
         };
         assert_eq!(cache.ttl_for(&no_soa), None, "negative answers need an SOA");
+    }
+
+    #[test]
+    fn negative_answers_behind_a_cname_use_the_shortest_ttl() {
+        let cache = Cache::new(CacheConfig::default());
+        let answer = |rcode, cname_ttl, minimum| CachedAnswer {
+            rcode,
+            answers: vec![Record::new(
+                "a.test",
+                cname_ttl,
+                RData::CNAME("b.test".into()),
+            )],
+            authorities: vec![Record::new(
+                "test",
+                3600,
+                RData::SOA(Soa {
+                    mname: "ns.test".into(),
+                    rname: "h.test".into(),
+                    serial: 1,
+                    refresh: 1,
+                    retry: 1,
+                    expire: 1,
+                    minimum,
+                }),
+            )],
+            security: Security::Insecure,
+            ede: None,
+        };
+        // NODATA: no longer than the SOA allows.
+        assert_eq!(cache.ttl_for(&answer(Rcode::NOERROR, 86_400, 60)), Some(60));
+        // NXDOMAIN: no longer than the CNAME lives.
+        assert_eq!(cache.ttl_for(&answer(Rcode::NXDOMAIN, 5, 3600)), Some(5));
     }
 
     #[test]

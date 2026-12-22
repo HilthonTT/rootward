@@ -816,3 +816,313 @@ async fn minimises_the_names_sent_upstream() {
         }
     }
 }
+
+/// Relays queries to upstream, letting tamper change each reply.
+async fn serve_tampering_proxy(
+    addr: SocketAddr,
+    upstream: SocketAddr,
+    tamper: impl Fn(&Message, &mut Message) + Send + 'static,
+) {
+    let socket = UdpSocket::bind(addr).await.unwrap();
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 4096];
+        loop {
+            let Ok((len, peer)) = socket.recv_from(&mut buf).await else {
+                continue;
+            };
+            let Ok(query) = Message::from_bytes(&buf[..len]) else {
+                continue;
+            };
+            let Ok(mut resp) =
+                rootward_resolver::client::udp_exchange(upstream, &query, Duration::from_secs(1))
+                    .await
+            else {
+                continue;
+            };
+            tamper(&query, &mut resp);
+            let _ = socket
+                .send_to(&resp.to_bytes(MAX_MESSAGE_LEN).unwrap(), peer)
+                .await;
+        }
+    });
+}
+
+const APEX: &str = "@ SOA ns hostmaster 1 1800 900 604800 300\n@ NS ns\n";
+
+fn free_port() -> u16 {
+    let probe = std::net::UdpSocket::bind("127.0.0.2:0").unwrap();
+    probe.local_addr().unwrap().port()
+}
+
+/// Serves a signed root (127.0.0.2) that delegates test. to 127.0.0.3, and
+/// returns the settings and trust anchor to resolve through it.
+async fn serve_root(port: u16, test_keys: &Keys) -> (ResolverConfig, rootward_proto::rdata::Ds) {
+    let keys = Keys::new();
+    let text = format!(
+        "@ SOA ns.test. h.test. 1 1800 900 604800 300\n@ NS a.root.\na.root. A 127.0.0.2\n\
+         test. NS ns.test.\nns.test. A 127.0.0.3\n{}\n",
+        test_keys.ds_line("test")
+    );
+    serve("127.0.0.2", port, vec![zone("", &text, Some(&keys))]).await;
+    let config = ResolverConfig {
+        root_hints: vec!["127.0.0.2".parse().unwrap()],
+        upstream_port: port,
+        query_timeout: Duration::from_millis(500),
+        ..ResolverConfig::default()
+    };
+    (config, keys.ksk.ds(""))
+}
+
+/// The records of owner/rtype in zone, with their signatures.
+fn signed_rrset(zone: &Zone, owner: &str, rtype: RecordType) -> Vec<Record> {
+    let covers = |r: &Record| match &r.rdata {
+        RData::RRSIG(s) => s.type_covered == rtype,
+        other => other.rtype() == rtype,
+    };
+    let mut out = zone.records();
+    out.retain(|r| r.name == owner && covers(r));
+    assert_eq!(out.len(), 2, "{owner} {rtype}");
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_nsec_of_another_zone_denies_nothing() {
+    let port = free_port();
+    let (test_keys, evil_keys) = (Keys::new(), Keys::new());
+    let evil = zone(
+        "evil.test",
+        &format!("{APEX}ns A 127.0.0.7\n"),
+        Some(&evil_keys),
+    );
+    let tld = zone(
+        "test",
+        &format!(
+            "{APEX}ns A 127.0.0.3\nwww A 192.0.2.10\nevil NS ns.evil\nns.evil A 127.0.0.7\n{}\n",
+            evil_keys.ds_line("evil.test")
+        ),
+        Some(&test_keys),
+    );
+    // NXDOMAIN for www.test, "proven" by evil.test's own wrap-around NSEC.
+    let mut forged = signed_rrset(&tld, "test", RecordType::SOA);
+    forged.extend(signed_rrset(&evil, "ns.evil.test", RecordType::NSEC));
+    let (config, anchor) = serve_root(port, &test_keys).await;
+    serve("127.0.0.7", port, vec![evil]).await;
+    let real = serve("127.0.0.10", port, vec![tld]).await;
+    let addr = SocketAddr::new("127.0.0.3".parse().unwrap(), port);
+    serve_tampering_proxy(addr, real, move |q, resp| {
+        if q.questions[0].name == "www.test" {
+            resp.set_rcode(Rcode::NXDOMAIN);
+            resp.answers.clear();
+            resp.authorities = forged.clone();
+        }
+    })
+    .await;
+    let r = Resolver::new(config).with_trust_anchors(vec![anchor]);
+    let a = r.resolve("www.test", RecordType::A).await.unwrap();
+    assert_eq!((a.rcode, a.security), (Rcode::NXDOMAIN, Security::Bogus));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wildcard_expanded_nsec_is_no_proof() {
+    let port = free_port();
+    let keys = Keys::new();
+    let tld = zone(
+        "test",
+        &format!("{APEX}ns A 127.0.0.3\n*.wild A 192.0.2.1\nwww.wild TXT \"here\"\n"),
+        Some(&keys),
+    );
+    // The NSEC of *.wild.test passed off as one owned by www.wild.test: the
+    // signature still verifies, as if expanded from the wildcard.
+    let mut forged = signed_rrset(&tld, "*.wild.test", RecordType::NSEC);
+    for r in &mut forged {
+        r.name = "www.wild.test".into();
+    }
+    forged.extend(signed_rrset(&tld, "test", RecordType::SOA));
+    let (config, anchor) = serve_root(port, &keys).await;
+    let real = serve("127.0.0.10", port, vec![tld]).await;
+    let addr = SocketAddr::new("127.0.0.3".parse().unwrap(), port);
+    serve_tampering_proxy(addr, real, move |q, resp| {
+        if q.questions[0].qtype == RecordType::TXT {
+            resp.answers.clear();
+            resp.authorities = forged.clone();
+        }
+    })
+    .await;
+    let r = Resolver::new(config).with_trust_anchors(vec![anchor]);
+    let a = r.resolve("www.wild.test", RecordType::TXT).await.unwrap();
+    assert!(a.answers.is_empty());
+    assert_eq!(a.security, Security::Bogus);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exhausting_the_query_budget_does_not_poison_other_lookups() {
+    let port = free_port();
+    let (test_keys, victim_keys) = (Keys::new(), Keys::new());
+    let tld = zone(
+        "test",
+        &format!(
+            "{APEX}ns A 127.0.0.3\nvictim NS ns.victim\nns.victim A 127.0.0.4\n{}\n\
+             evil NS ns.evil\nns.evil A 127.0.0.5\n",
+            victim_keys.ds_line("victim.test")
+        ),
+        Some(&test_keys),
+    );
+    let victim = zone(
+        "victim.test",
+        &format!("{APEX}ns A 127.0.0.4\nwww A 192.0.2.10\n"),
+        Some(&victim_keys),
+    );
+    let evil = zone(
+        "evil.test",
+        &format!("{APEX}ns A 127.0.0.5\nalias CNAME www.victim.test.\n"),
+        None,
+    );
+    let (config, anchor) = serve_root(port, &test_keys).await;
+    serve("127.0.0.3", port, vec![tld]).await;
+    serve("127.0.0.4", port, vec![victim]).await;
+    serve("127.0.0.5", port, vec![evil]).await;
+    let resolver = |budget| {
+        Resolver::new(ResolverConfig {
+            max_queries_per_request: budget,
+            ..config.clone()
+        })
+        .with_trust_anchors(vec![anchor.clone()])
+    };
+    let mut checked = 0;
+    for budget in 1..30 {
+        // Budgets big enough for the victim's name on its own.
+        let alone = resolver(budget)
+            .resolve("www.victim.test", RecordType::A)
+            .await;
+        if !alone.is_ok_and(|a| a.security == Security::Secure) {
+            continue;
+        }
+        checked += 1;
+        let r = resolver(budget);
+        let _ = r.resolve("alias.evil.test", RecordType::A).await;
+        let a = r.resolve("www.victim.test", RecordType::A).await.unwrap();
+        assert_eq!(a.security, Security::Secure, "budget {budget}: {:?}", a.ede);
+    }
+    assert!(checked > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nxdomain_behind_a_cname_into_another_zone() {
+    let port = free_port();
+    let (test_keys, a_keys, b_keys) = (Keys::new(), Keys::new(), Keys::new());
+    let tld = zone(
+        "test",
+        &format!(
+            "{APEX}ns A 127.0.0.3\na NS ns.a\nns.a A 127.0.0.4\n{}\nb NS ns.b\nns.b A 127.0.0.5\n{}\n",
+            a_keys.ds_line("a.test"),
+            b_keys.ds_line("b.test")
+        ),
+        Some(&test_keys),
+    );
+    let a = zone(
+        "a.test",
+        &format!("{APEX}ns A 127.0.0.4\nalias CNAME gone.b.test.\n"),
+        Some(&a_keys),
+    );
+    let b = zone("b.test", &format!("{APEX}ns A 127.0.0.5\n"), Some(&b_keys));
+    let (config, anchor) = serve_root(port, &test_keys).await;
+    serve("127.0.0.3", port, vec![tld]).await;
+    serve("127.0.0.5", port, vec![b]).await;
+    let real = serve("127.0.0.10", port, vec![a]).await;
+    // A server that also hosts b.test follows the CNAME itself, and the
+    // rcode is then about the target (RFC 6604).
+    let addr = SocketAddr::new("127.0.0.4".parse().unwrap(), port);
+    serve_tampering_proxy(addr, real, |q, resp| {
+        if q.questions[0].name == "alias.a.test" {
+            resp.set_rcode(Rcode::NXDOMAIN);
+        }
+    })
+    .await;
+    let r = Resolver::new(config).with_trust_anchors(vec![anchor]);
+    let a = r.resolve("alias.a.test", RecordType::A).await.unwrap();
+    assert_eq!(
+        (a.rcode, a.security),
+        (Rcode::NXDOMAIN, Security::Secure),
+        "{:?}",
+        a.ede
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unvalidated_data_is_never_served_stale() {
+    let port = free_port();
+    let (test_keys, other_keys) = (Keys::new(), Keys::new());
+    let tld = zone(
+        "test",
+        &format!(
+            "{APEX}ns A 127.0.0.3\nother NS ns1.other\nns1.other A 127.0.0.4\n{}\n\
+             child NS ns.other\n",
+            other_keys.ds_line("other.test")
+        ),
+        Some(&test_keys),
+    );
+    // A forged (unsigned) address for ns.other.test.
+    let forged = Record::new("ns.other.test", 1, RData::A("127.0.0.5".parse().unwrap()));
+    let other = zone_with_injected(
+        "other.test",
+        "@ SOA ns1 h 1 1800 900 604800 300\n@ NS ns1\nns1 A 127.0.0.4\n",
+        Some(&other_keys),
+        vec![forged],
+    );
+    let child = zone(
+        "child.test",
+        "@ SOA ns.other.test. h 1 1800 900 604800 300\n@ NS ns.other.test.\nwww A 192.0.2.1\n",
+        None,
+    );
+    let (config, anchor) = serve_root(port, &test_keys).await;
+    serve("127.0.0.3", port, vec![tld]).await;
+    serve("127.0.0.5", port, vec![child]).await;
+    let real = serve("127.0.0.10", port, vec![other]).await;
+    let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is_down = down.clone();
+    let addr = SocketAddr::new("127.0.0.4".parse().unwrap(), port);
+    serve_tampering_proxy(addr, real, move |_, resp| {
+        if is_down.load(std::sync::atomic::Ordering::SeqCst) {
+            resp.set_rcode(Rcode::SERVFAIL);
+        }
+    })
+    .await;
+    let r = Resolver::new(config).with_trust_anchors(vec![anchor]);
+    // Looks up the name server's address without validating it.
+    let a = r.resolve("www.child.test", RecordType::A).await.unwrap();
+    assert_eq!(a.security, Security::Insecure);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let stale = r.resolve("ns.other.test", RecordType::A).await;
+    assert!(stale.is_err(), "unvalidated data served: {stale:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn validated_answers_do_not_outlive_their_signatures() {
+    let port = free_port();
+    let keys = Keys::new();
+    let records = zonefile::parse(
+        &format!("$TTL 3600\n{APEX}ns A 127.0.0.3\nwww A 192.0.2.10\n"),
+        "test",
+        "test",
+    )
+    .unwrap();
+    let signed = sign_zone_with(
+        "test",
+        records,
+        &keys.ksk,
+        &keys.zsk,
+        now() - 3600,
+        now() + 60,
+        &Denial::Nsec,
+    )
+    .unwrap();
+    let (config, anchor) = serve_root(port, &keys).await;
+    serve("127.0.0.3", port, vec![Zone::new("test", signed).unwrap()]).await;
+    let r = Resolver::new(config).with_trust_anchors(vec![anchor]);
+    for _ in 0..2 {
+        let a = r.resolve("www.test", RecordType::A).await.unwrap();
+        assert_eq!(a.security, Security::Secure);
+        assert!(a.answers.iter().all(|r| r.ttl <= 60), "{:?}", a.answers);
+    }
+}

@@ -402,6 +402,9 @@ impl Resolver {
         }
         let (trust, ttl) = self.compute_trust(zone, depth, ctx).await;
         tracing::debug!(zone = %name::fqdn(zone), trust = ?std::mem::discriminant(&trust), "zone trust");
+        if ctx.exhausted && matches!(trust, ZoneTrust::Bogus) {
+            return trust; // this request's limits, not the zone's fault
+        }
         // Zone names come from upstream data (signer names, SOA owners), so
         // the map is bounded like the delegation cache.
         self.trust
