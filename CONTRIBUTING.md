@@ -12,6 +12,8 @@ cargo test --workspace
 
 You need Rust 1.88 or newer. The full integration suite runs on Linux. On macOS and Windows the loopback DNS hierarchy test is skipped.
 
+[Understanding the code](docs/internals.md) shows where to start reading, how a query is answered, and how to add record types and settings.
+
 ## Before opening a pull request
 
 1. `cargo fmt --all`

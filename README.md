@@ -68,6 +68,7 @@ println!("{} records, DNSSEC: {}", answer.answers.len(), answer.security);
 | [Encrypted DNS](docs/encrypted-dns.md) | DoT, DoH and DoQ listeners and certificates |
 | [Operations](docs/operations.md) | Monitoring, deployment, reloads and shutdown |
 | [Development](docs/development.md) | Project layout, tests, fuzzing and benchmarks |
+| [Understanding the code](docs/internals.md) | For developers: the life of a query, DNSSEC validation, the rules the code depends on, how to extend it |
 | [Architecture](docs/ARCHITECTURE.md) | How a query flows through the crates |
 
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).

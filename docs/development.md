@@ -24,7 +24,7 @@ crates/*/examples/           small programs that use the libraries
 contrib/                     systemd unit
 ```
 
-[ARCHITECTURE.md](ARCHITECTURE.md) walks through how a query flows through these crates.
+[Understanding the code](internals.md) explains how it works and where to start reading, and [ARCHITECTURE.md](ARCHITECTURE.md) lists what each module does.
 
 ## Tests and tools
 

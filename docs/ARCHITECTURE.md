@@ -1,5 +1,7 @@
 # Architecture
 
+What each module does. To follow a query through them step by step, read [Understanding the code](internals.md).
+
 rootward is a Cargo workspace with one binary and three library crates. Dependencies only point downward:
 
 ```text
