@@ -41,6 +41,18 @@ pub(crate) async fn serve(
     stop: watch::Receiver<bool>,
 ) {
     while let Some(incoming) = endpoint.accept().await {
+        // A first packet's source address may be forged. Have the client prove
+        // that it receives packets there (RFC 9000 section 8.1.2) before it
+        // gets a connection slot, or a few forged packets a second could use
+        // up all of them, or all those of another client.
+        if !incoming.remote_address_validated() {
+            if incoming.may_retry() {
+                let _ = incoming.retry();
+            } else {
+                incoming.refuse();
+            }
+            continue;
+        }
         let Some(permit) = limit.take(incoming.remote_address().ip()) else {
             incoming.refuse();
             continue;

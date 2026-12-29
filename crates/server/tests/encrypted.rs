@@ -313,6 +313,37 @@ async fn dns_over_quic() {
 }
 
 #[tokio::test]
+async fn forged_quic_packets_take_no_connection_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let tls = write_cert(dir.path());
+    let config = ServerConfig {
+        max_tcp_connections: 1,
+        ..ServerConfig::default()
+    };
+    let (dot, _, doq, _) = start_with(dir.path(), config).await;
+
+    // Record the first packet of a genuine client...
+    let recorder = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let crypto =
+        quinn::crypto::rustls::QuicClientConfig::try_from(client_config(&tls, b"doq")).unwrap();
+    let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
+    let _connecting = endpoint
+        .connect(recorder.local_addr().unwrap(), "localhost")
+        .unwrap();
+    let mut packet = vec![0u8; 2048];
+    let len = recorder.recv(&mut packet).await.unwrap();
+
+    // ...and send it from an address that never answers, as if forged.
+    let forger = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    forger.send_to(&packet[..len], doq).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // The only connection slot is still free.
+    assert_www(&dot_query(dot, &tls).await.unwrap());
+}
+
+#[tokio::test]
 async fn forwards_over_tls_and_https() {
     use rootward_resolver::{Protocol, Resolver, ResolverConfig, Upstream};
 

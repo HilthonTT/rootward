@@ -14,9 +14,10 @@
 //!   the spoofed prefix can still retry over TCP; the rest are dropped.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::net::IpAddr;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rootward_proto::{Message, Rcode, RecordType};
 
@@ -47,6 +48,9 @@ impl Default for RateLimitConfig {
         }
     }
 }
+
+/// Idle buckets are looked for at most this often.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What to do with a response under RRL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,16 +113,59 @@ enum ResponseKey {
 
 pub struct RateLimiter {
     config: RateLimitConfig,
-    queries: Mutex<HashMap<Prefix, Bucket>>,
-    responses: Mutex<HashMap<(Prefix, ResponseKey), Bucket>>,
+    queries: Mutex<Buckets<Prefix>>,
+    responses: Mutex<Buckets<(Prefix, ResponseKey)>>,
+}
+
+/// A bounded table of token buckets.
+struct Buckets<K> {
+    map: HashMap<K, Bucket>,
+    swept: Option<Instant>,
+}
+
+impl<K> Default for Buckets<K> {
+    fn default() -> Self {
+        Buckets {
+            map: HashMap::new(),
+            swept: None,
+        }
+    }
+}
+
+impl<K: Hash + Eq> Buckets<K> {
+    /// The bucket for `key`, or `None` when the table is full of buckets in
+    /// use.
+    fn get(&mut self, key: K, rate: u32, max: usize, now: Instant) -> Option<&mut Bucket> {
+        if self.map.len() >= max && !self.map.contains_key(&key) {
+            // Looking for idle buckets visits all of them, under the lock.
+            // A flood from ever-new (spoofed) prefixes must not cause that
+            // for each packet; a bucket takes a second to go idle anyway.
+            if self
+                .swept
+                .is_some_and(|at| now.duration_since(at) < SWEEP_INTERVAL)
+            {
+                return None;
+            }
+            self.swept = Some(now);
+            self.map.retain(|_, b| !b.idle(rate, now));
+            if self.map.len() >= max {
+                return None;
+            }
+        }
+        Some(
+            self.map
+                .entry(key)
+                .or_insert_with(|| Bucket::full(rate, now)),
+        )
+    }
 }
 
 impl RateLimiter {
     pub fn new(config: RateLimitConfig) -> RateLimiter {
         RateLimiter {
             config,
-            queries: Mutex::new(HashMap::new()),
-            responses: Mutex::new(HashMap::new()),
+            queries: Mutex::default(),
+            responses: Mutex::default(),
         }
     }
 
@@ -157,18 +204,12 @@ impl RateLimiter {
         }
         let now = Instant::now();
         let prefix = self.prefix(client);
-        let mut map = self.queries.lock().expect("rate limit lock");
-        if map.len() >= self.config.max_tracked && !map.contains_key(&prefix) {
-            map.retain(|_, b| !b.idle(rate, now));
-            if map.len() >= self.config.max_tracked {
-                // Under a flood of distinct prefixes, fail open rather than
-                // grow without bound; RRL still bounds amplification.
-                return true;
-            }
-        }
-        map.entry(prefix)
-            .or_insert_with(|| Bucket::full(rate, now))
-            .take(rate, now)
+        let mut buckets = self.queries.lock().expect("rate limit lock");
+        // Under a flood of distinct prefixes, fail open rather than grow
+        // without bound; RRL still bounds amplification.
+        buckets
+            .get(prefix, rate, self.config.max_tracked, now)
+            .is_none_or(|b| b.take(rate, now))
     }
 
     /// Decides whether a UDP response may be sent.
@@ -179,14 +220,10 @@ impl RateLimiter {
         }
         let now = Instant::now();
         let key = (self.prefix(client), response_key(resp));
-        let mut map = self.responses.lock().expect("rate limit lock");
-        if map.len() >= self.config.max_tracked && !map.contains_key(&key) {
-            map.retain(|_, b| !b.idle(rate, now));
-            if map.len() >= self.config.max_tracked {
-                return Verdict::Send;
-            }
-        }
-        let bucket = map.entry(key).or_insert_with(|| Bucket::full(rate, now));
+        let mut buckets = self.responses.lock().expect("rate limit lock");
+        let Some(bucket) = buckets.get(key, rate, self.config.max_tracked, now) else {
+            return Verdict::Send;
+        };
         if bucket.take(rate, now) {
             return Verdict::Send;
         }
@@ -345,6 +382,22 @@ mod tests {
         for i in 0..100u32 {
             rl.allow_query(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i)));
         }
-        assert!(rl.queries.lock().unwrap().len() <= 16);
+        assert!(rl.queries.lock().unwrap().map.len() <= 16);
+    }
+
+    #[test]
+    fn a_full_table_is_swept_once_per_interval() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut buckets: Buckets<u32> = Buckets::default();
+        for key in 0..4 {
+            assert!(buckets.get(key, 1, 4, start).unwrap().take(1, start));
+        }
+        assert!(buckets.get(100, 1, 4, at(500)).is_none(), "all in use");
+        // Idle by now, but not looked at again so soon.
+        assert!(buckets.get(101, 1, 4, at(1400)).is_none());
+        assert_eq!(buckets.map.len(), 4);
+        assert!(buckets.get(102, 1, 4, at(1600)).is_some());
+        assert_eq!(buckets.map.len(), 1);
     }
 }
