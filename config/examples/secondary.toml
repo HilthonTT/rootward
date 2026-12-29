@@ -1,0 +1,14 @@
+# A second name server for a domain. It copies the zone (and its signatures)
+# from the primary, authoritative.toml, and follows its changes.
+
+[server]
+listen = ["0.0.0.0:53", "[::]:53"]
+
+[recursion]
+enabled = false
+
+[[zones]]
+origin = "example.com"
+primaries = ["192.0.2.53"]
+# A copy, so the zone is served after a restart while the primary is down.
+file = "/var/lib/rootward/example.com.zone"

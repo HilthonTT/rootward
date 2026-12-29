@@ -1,0 +1,11 @@
+; Names on the home network. home.arpa is reserved for this (RFC 8375).
+$ORIGIN home.arpa.
+$TTL 1h
+
+@        IN SOA  router admin 1 2h 15m 2w 5m
+         IN NS   router
+
+router   IN A    192.168.1.1
+nas      IN A    192.168.1.10
+printer  IN A    192.168.1.20
+media    IN CNAME nas

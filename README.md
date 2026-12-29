@@ -39,12 +39,29 @@ dig @127.0.0.1 -p 2053 www.example.internal     # authoritative (flags: aa)
 dig @127.0.0.1 -p 2053 dnssec-failed.org        # SERVFAIL: broken DNSSEC
 ```
 
+No `dig`? Use `cargo run -p rootward-resolver --example lookup -- example.com A @127.0.0.1:2053`.
+
 Without `--config`, rootward runs as a validating recursive resolver on `127.0.0.1:2053`.
+
+**New to this? Follow [Getting started](docs/getting-started.md)**, with ready-made configurations for:
+
+- [a home or office resolver](config/examples/home-resolver.toml)
+- [private lookups over encrypted connections](config/examples/encrypted-forwarding.toml)
+- [the name server of your domain](config/examples/authoritative.toml), and [a second one](config/examples/secondary.toml)
+
+Or use it as a library:
+
+```rust
+let resolver = Resolver::new(ResolverConfig::default()).into_shared();
+let answer = resolver.resolve("example.com", RecordType::A).await?;
+println!("{} records, DNSSEC: {}", answer.answers.len(), answer.security);
+```
 
 ## Documentation
 
 | | |
 | --- | --- |
+| [Getting started](docs/getting-started.md) | Install, first queries, four common setups, use from Rust, troubleshooting |
 | [Features](docs/features.md) | Everything rootward does, with the RFCs, and its known limitations |
 | [Configuration](docs/configuration.md) | The config file, reloading it, and the open-resolver warning |
 | [Hosting zones](docs/zones.md) | Zone files, DNSSEC signing, primaries and secondaries |

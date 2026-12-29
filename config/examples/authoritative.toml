@@ -1,0 +1,19 @@
+# The public name server of a domain, signing it with DNSSEC. This is the
+# primary; secondary.toml is its companion on another machine.
+
+[server]
+listen = ["0.0.0.0:53", "[::]:53"]
+
+# An authoritative server only answers for its own zones.
+[recursion]
+enabled = false
+
+[[zones]]
+origin = "example.com"
+file = "zones/example.com.zone"
+# Created on the first start. Private: back them up, and keep them writable
+# only by the server.
+dnssec = { keys = "/var/lib/rootward/keys" }
+# The secondary may copy the zone, and is told when it changes.
+allow_transfer = ["192.0.2.54"]
+notify = ["192.0.2.54"]

@@ -19,7 +19,8 @@ crates/server/src/
   transport/                 UDP, TCP, DoT, DoH, DoQ, connection limits
   acl.rs ratelimit.rs metrics.rs
 fuzz/                        cargo-fuzz targets (outside the workspace; needs nightly)
-config/                      example configuration and zone
+config/                      default configuration, and examples/ for common setups
+crates/*/examples/           small programs that use the libraries
 contrib/                     systemd unit
 ```
 

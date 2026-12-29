@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 - The project is renamed from *oakdns* to **rootward**, with a new logo and banner. This renames the binary, the crates (`rootward-proto`, `rootward-resolver`, `rootward-server`), the sample config (`config/rootward.toml`), the `ROOTWARD_CONFIG` environment variable, the systemd unit, the Docker image and the Prometheus metric prefix (`rootward_`).
 
 ### Added
+- A [getting-started guide](docs/getting-started.md), sample configurations for common setups (`config/examples/`), and example programs for the three library crates.
 - DNS-over-TLS (RFC 7858), DNS-over-HTTPS (RFC 8484) and DNS-over-QUIC (RFC 9250) listeners, sharing one certificate that `SIGHUP` reloads.
 - Response rate limiting (RRL) with slip, and per-client query quotas (`[rate_limit]`).
 - Zone transfers: AXFR and IXFR (served as a full zone) with per-zone ACLs, and NOTIFY.

@@ -82,3 +82,22 @@ fn rejects_unknown_keys_and_bad_values() {
         "encrypted transports need a certificate"
     );
 }
+
+#[test]
+fn sample_setups_are_valid() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/examples");
+    let mut found = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        let valid = Config::load(&path).and_then(|config| {
+            config.resolver_config()?;
+            rootward_server::check_zones(&config.zone_configs()?)
+        });
+        assert!(valid.is_ok(), "{}: {:?}", path.display(), valid.err());
+        found += 1;
+    }
+    assert_eq!(found, 4);
+}

@@ -1,0 +1,20 @@
+$ORIGIN example.com.
+$TTL 1h
+
+@       IN SOA  ns1 hostmaster (
+                2026010101 ; serial: raise it with every change, unless rootward signs the zone
+                2h         ; secondaries check for changes this often
+                15m        ; and try again after this long
+                2w         ; and stop answering if they can't for this long
+                5m )       ; how long "no such name" may be cached
+
+        IN NS   ns1
+        IN NS   ns2
+        IN A    192.0.2.80
+        IN MX   10 mail
+        IN TXT  "v=spf1 mx -all"
+
+ns1     IN A    192.0.2.53
+ns2     IN A    192.0.2.54
+www     IN CNAME @
+mail    IN A    192.0.2.25

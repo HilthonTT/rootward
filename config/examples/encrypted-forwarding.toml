@@ -1,0 +1,15 @@
+# A local resolver that sends every question to public resolvers over
+# encrypted connections, so the network in between can't read or change them.
+# Answers are still checked with DNSSEC here.
+
+[server]
+listen = ["127.0.0.1:53", "[::1]:53"]
+
+[recursion]
+allow = ["127.0.0.0/8", "::1/128"]
+# protocol://address#name. The name after # is the one the server's
+# certificate must have.
+forwarders = [
+    "tls://1.1.1.1#cloudflare-dns.com",
+    "https://9.9.9.9/dns-query#dns.quad9.net",
+]
