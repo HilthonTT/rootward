@@ -3,15 +3,24 @@
 ## Project layout
 
 ```text
-bin/              the `rootward` executable: CLI, config, signals
-crates/proto/     wire format, zone files, DNSSEC primitives and signer
-crates/resolver/  cache, aggressive NSEC cache, upstream client, iterative recursor,
-                  chain-of-trust validator
-crates/server/    authoritative zones, request handler, ACLs, RRL, transports (UDP, TCP,
-                  DoT, DoH, DoQ), zone transfers, online signing, metrics
-fuzz/             cargo-fuzz targets (outside the workspace; needs nightly)
-config/           example configuration and zone
-contrib/          systemd unit
+bin/src/                     the `rootward` executable
+  main.rs                    command line
+  server.rs                  startup, SIGHUP reload, shutdown
+  sign_zone.rs               the sign-zone command
+  config/                    the TOML file, and its conversion to library settings
+crates/proto/src/            wire format, zone files, DNSSEC primitives; no I/O
+  rdata/  zonefile/  dnssec/
+crates/resolver/src/         cache, upstream client, recursion, validation
+  recursor/                  walking the delegation tree, CNAMEs, coalescing
+  validator.rs               DNSSEC chain of trust
+crates/server/src/
+  handler/                   what to answer to whom
+  zone/                      hosted zones: lookup, loading, signing, transfers
+  transport/                 UDP, TCP, DoT, DoH, DoQ, connection limits
+  acl.rs ratelimit.rs metrics.rs
+fuzz/                        cargo-fuzz targets (outside the workspace; needs nightly)
+config/                      example configuration and zone
+contrib/                     systemd unit
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) walks through how a query flows through these crates.

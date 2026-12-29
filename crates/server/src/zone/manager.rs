@@ -15,10 +15,10 @@ use rootward_proto::{Record, name, zonefile};
 use tokio::time::Instant;
 
 use crate::acl::Acl;
-use crate::authority::{Zone, ZoneSet};
 use crate::handler::Handler;
-use crate::signing::{self, SigningConfig};
-use crate::transfer;
+use crate::zone::signing::{self, SigningConfig};
+use crate::zone::transfer;
+use crate::zone::{Zone, ZoneSet};
 
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(3);

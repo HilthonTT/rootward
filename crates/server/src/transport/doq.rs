@@ -11,8 +11,9 @@ use rootward_proto::message::MAX_MESSAGE_LEN;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use super::limits::ConnectionSlots;
+use super::stopping;
 use crate::handler::{Handler, Transport};
-use crate::transport::{ConnectionSlots, stopping};
 
 /// RFC 9250 section 4.3 error codes.
 const DOQ_NO_ERROR: u32 = 0x0;

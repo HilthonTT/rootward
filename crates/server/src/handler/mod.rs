@@ -1,24 +1,26 @@
 //! Turns a request into a response: policy checks, then authoritative data,
 //! then (for permitted clients) recursion.
 
+mod reply;
+#[cfg(test)]
+mod tests;
+mod transfer;
+
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 
 use rootward_proto::dnssec::Security;
-use rootward_proto::header::HEADER_LEN;
-use rootward_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD, peek_header};
-use rootward_proto::time::serial_le;
+use rootward_proto::message::{MAX_MESSAGE_LEN, MIN_UDP_PAYLOAD};
 use rootward_proto::types::{CLASS_IN, OPCODE_NOTIFY, OPCODE_QUERY};
-use rootward_proto::{
-    Edns, ExtendedError, Header, Message, RData, Rcode, Record, RecordType, name,
-};
+use rootward_proto::{Edns, ExtendedError, Message, RData, Rcode, RecordType, name};
 use rootward_resolver::Resolver;
 
 use crate::acl::Acl;
-use crate::authority::{Zone, ZoneSet};
 use crate::metrics::Metrics;
 use crate::ratelimit::{RateLimiter, Verdict, slipped};
+use crate::zone::{Zone, ZoneSet};
+use reply::{add_ede, echo_question_case, failure_ede, formerr_for, strip_dnssec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
@@ -47,10 +49,6 @@ struct Secondary {
     primaries: Vec<IpAddr>,
     wake: Arc<tokio::sync::Notify>,
 }
-
-/// Records per zone transfer message (each message stays well under 64 KiB
-/// for ordinary records; oversized batches are split further).
-const TRANSFER_BATCH: usize = 64;
 
 /// How many hosted zones a CNAME chain may lead through.
 const MAX_ZONE_HOPS: usize = 8;
@@ -182,93 +180,6 @@ impl Handler {
             .await
             .into_iter()
             .collect()
-    }
-
-    /// Serves AXFR, and IXFR as a full transfer (RFC 1995 section 4) unless
-    /// the client is already current.
-    fn transfer(&self, req: &Message, client: IpAddr) -> Vec<Vec<u8>> {
-        let q = &req.questions[0];
-        let reply = |rcode: Rcode| {
-            let mut resp = Message::response_to(req);
-            resp.set_rcode(rcode);
-            resp.to_bytes(MAX_MESSAGE_LEN).ok().into_iter().collect()
-        };
-        let zones = self.zones();
-        let Some(zone) = zones.get(&q.name) else {
-            self.metrics.transfer(false);
-            return reply(Rcode::NOTAUTH);
-        };
-        if !zone.allows_transfer(client) {
-            tracing::info!(%client, zone = %name::fqdn(&q.name), "zone transfer refused");
-            self.metrics.transfer(false);
-            return reply(Rcode::REFUSED);
-        }
-        self.metrics.transfer(true);
-        if q.qtype == RecordType::IXFR {
-            let client_serial = req.authorities.iter().find_map(|r| match &r.rdata {
-                RData::SOA(s) if r.name == q.name => Some(s.serial),
-                _ => None,
-            });
-            if client_serial.is_some_and(|s| serial_le(zone.serial(), s)) {
-                let mut resp = Message::response_to(req);
-                resp.header.authoritative = true;
-                resp.answers.push(zone.soa().clone());
-                return resp.to_bytes(MAX_MESSAGE_LEN).ok().into_iter().collect();
-            }
-        }
-
-        let mut records = zone.records();
-        records.push(zone.soa().clone());
-        let mut out = Vec::new();
-        let mut rest: &[Record] = &records;
-        let mut batch = TRANSFER_BATCH;
-        while !rest.is_empty() {
-            let take = batch.min(rest.len());
-            let mut msg = Message::response_to(req);
-            msg.header.authoritative = true;
-            if !out.is_empty() {
-                msg.questions.clear();
-            }
-            msg.answers = rest[..take].to_vec();
-            match msg.to_bytes(MAX_MESSAGE_LEN) {
-                Ok(bytes) => {
-                    out.push(bytes);
-                    rest = &rest[take..];
-                    batch = TRANSFER_BATCH;
-                }
-                Err(_) if take > 1 => batch = take / 2,
-                Err(e) => {
-                    tracing::warn!(error = %e, "record too large to transfer");
-                    return reply(Rcode::SERVFAIL);
-                }
-            }
-        }
-        tracing::info!(%client, zone = %name::fqdn(&q.name), serial = zone.serial(), records = records.len() - 1, "zone transferred");
-        out
-    }
-
-    /// Handles NOTIFY (RFC 1996) for secondary zones.
-    fn notify(&self, req: &Message, client: IpAddr, mut resp: Message) -> Message {
-        let Some(q) = req.questions.first() else {
-            resp.set_rcode(Rcode::FORMERR);
-            return resp;
-        };
-        let secondaries = self.secondaries.read().expect("secondaries lock");
-        match secondaries.get(&q.name) {
-            // Peers on a dual-stack socket show up as IPv4-mapped addresses.
-            Some(s) if s.primaries.contains(&client.to_canonical()) => {
-                tracing::info!(%client, zone = %name::fqdn(&q.name), "NOTIFY received");
-                self.metrics.notify();
-                s.wake.notify_one();
-                resp.header.authoritative = true;
-            }
-            Some(_) => {
-                tracing::info!(%client, zone = %name::fqdn(&q.name), "NOTIFY from a non-primary ignored");
-                resp.set_rcode(Rcode::REFUSED);
-            }
-            None => resp.set_rcode(Rcode::NOTAUTH),
-        }
-        resp
     }
 
     /// Handles one wire-format request. Returns `None` when no reply
@@ -551,156 +462,4 @@ fn dangling_cname(resp: &Message, qtype: RecordType) -> Option<String> {
     // A CNAME back to a name already answered is a loop.
     let seen = resp.answers.iter().any(|r| r.name == *target);
     (!seen).then(|| target.clone())
-}
-
-/// Adds an Extended DNS Error (RFC 8914) for clients that use EDNS.
-fn add_ede(resp: &mut Message, ede: &ExtendedError) {
-    if let Some(edns) = &mut resp.edns {
-        edns.push_extended_error(ede);
-    }
-}
-
-/// The Extended DNS Error for a failed resolution.
-fn failure_ede(error: &str) -> ExtendedError {
-    let unreachable = ["timed out", "no reachable", "no name servers", "answered"];
-    if unreachable.iter().any(|s| error.contains(s)) {
-        ExtendedError::new(ExtendedError::NO_REACHABLE_AUTHORITY, "")
-    } else if error.contains("i/o error") {
-        ExtendedError::new(ExtendedError::NETWORK_ERROR, "")
-    } else {
-        ExtendedError::new(ExtendedError::OTHER, error)
-    }
-}
-
-/// Removes DNSSEC records for clients that didn't ask for them (DO=0),
-/// except when the query was for that type.
-fn strip_dnssec(records: Vec<Record>, dnssec_ok: bool, qtype: RecordType) -> Vec<Record> {
-    if dnssec_ok {
-        return records;
-    }
-    records
-        .into_iter()
-        .filter(|r| !r.rtype().is_dnssec() || r.rtype() == qtype)
-        .collect()
-}
-
-/// Spells the response's question name the way the request did.
-///
-/// Names are lowercased when parsed, but clients that randomize the case of
-/// their questions to detect spoofing (DNS 0x20) expect their own spelling
-/// back, so the response bytes are patched with the request's.
-fn echo_question_case(req: &[u8], resp: &mut [u8]) {
-    let (Some(asked), Some(answered)) = (question_name(req), question_name(resp)) else {
-        return;
-    };
-    let asked = &req[asked];
-    let answered = &mut resp[answered];
-    if asked.eq_ignore_ascii_case(answered) {
-        answered.copy_from_slice(asked);
-    }
-}
-
-/// Where the first question's name sits in a wire-format message, if the
-/// message has a question and its name is uncompressed.
-fn question_name(msg: &[u8]) -> Option<std::ops::Range<usize>> {
-    let header = msg.get(..HEADER_LEN)?;
-    if u16::from_be_bytes([header[4], header[5]]) == 0 {
-        return None;
-    }
-    let mut end = HEADER_LEN;
-    loop {
-        let len = *msg.get(end)? as usize;
-        end += 1;
-        match len {
-            0 => break,
-            l if l & 0xC0 != 0 => return None,
-            l => end += l,
-        }
-    }
-    (end <= msg.len()).then_some(HEADER_LEN..end)
-}
-
-/// A FORMERR reply for a request we couldn't parse, if its header is
-/// readable and it isn't itself a response.
-fn formerr_for(data: &[u8]) -> Option<Vec<u8>> {
-    let header = peek_header(data)?;
-    if header.response {
-        return None;
-    }
-    let mut resp = Message {
-        header: Header {
-            id: header.id,
-            response: true,
-            opcode: header.opcode,
-            recursion_desired: header.recursion_desired,
-            ..Header::default()
-        },
-        ..Message::default()
-    };
-    resp.set_rcode(Rcode::FORMERR);
-    resp.to_bytes(MIN_UDP_PAYLOAD as usize).ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolution_failures_map_to_extended_errors() {
-        let code = |e: &str| failure_ede(e).code;
-        assert_eq!(code("timed out"), ExtendedError::NO_REACHABLE_AUTHORITY);
-        assert_eq!(
-            code("resolution failed: no reachable name servers for example."),
-            ExtendedError::NO_REACHABLE_AUTHORITY
-        );
-        assert_eq!(code("i/o error: refused"), ExtendedError::NETWORK_ERROR);
-        let other = failure_ede("resolution failed: query budget exhausted");
-        assert_eq!(other.code, ExtendedError::OTHER);
-        assert!(other.text.contains("budget"));
-    }
-
-    #[tokio::test]
-    async fn echoes_the_question_case() {
-        let handler = Handler::new(ZoneSet::default(), None, Acl::default(), 1232);
-        let mut req = Message::query(7, "www.example.com", RecordType::A, None)
-            .to_bytes(MAX_MESSAGE_LEN)
-            .unwrap();
-        // "Www.ExAmple.com", as a client using DNS 0x20 might ask.
-        for i in [14, 18, 20] {
-            req[i] = req[i].to_ascii_uppercase();
-        }
-        let resp = handler
-            .handle(&req, "192.0.2.1".parse().unwrap(), Transport::Udp)
-            .await
-            .unwrap();
-        let name = question_name(&req).unwrap();
-        assert_eq!(&resp[name.clone()], &req[name]);
-        assert_eq!(Message::from_bytes(&resp).unwrap().header.id, 7);
-
-        // Compressed or missing questions are left alone.
-        let mut short = resp.clone();
-        short[4..6].copy_from_slice(&[0, 0]);
-        assert!(question_name(&short).is_none());
-    }
-
-    #[tokio::test]
-    async fn refusals_say_why() {
-        let handler = Handler::new(ZoneSet::default(), None, Acl::default(), 1232);
-        let mut req = Message::query(
-            1,
-            "example.com",
-            RecordType::A,
-            Some(Edns::new(1232, false)),
-        );
-        req.header.recursion_desired = true;
-        let resp = handler.respond(&req, "192.0.2.1".parse().unwrap()).await;
-        assert_eq!(resp.rcode(), Rcode::REFUSED);
-        let edes = resp.edns.unwrap().extended_errors();
-        assert_eq!(edes[0].code, ExtendedError::NOT_AUTHORITATIVE);
-
-        // Clients without EDNS get no options.
-        req.edns = None;
-        let resp = handler.respond(&req, "192.0.2.1".parse().unwrap()).await;
-        assert!(resp.edns.is_none());
-    }
 }
