@@ -18,7 +18,7 @@ pub mod transport;
 pub use acl::Acl;
 pub use authority::{AuthAnswer, Zone, ZoneSet};
 pub use handler::{Handler, Transport};
-pub use manager::{ZoneConfig, ZoneManager, ZoneSource, load_zones};
+pub use manager::{ZoneConfig, ZoneManager, ZoneSource, check_zones, load_zones};
 pub use metrics::Metrics;
 pub use ratelimit::{RateLimitConfig, RateLimiter};
 pub use signing::SigningConfig;

@@ -415,3 +415,74 @@ async fn forwards_over_tls_and_https() {
     });
     assert!(wrong.resolve("www.enc.test", RecordType::A).await.is_err());
 }
+
+#[tokio::test]
+async fn a_dead_https_connection_is_replaced() {
+    use rootward_resolver::{Protocol, Resolver, ResolverConfig, Upstream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let tls = write_cert(dir.path());
+    let (_, doh, _, _) = start(dir.path()).await;
+
+    // Relays connections. Setting `dead` makes the one open at that time go
+    // silent without closing, like an expired NAT binding.
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = relay.local_addr().unwrap();
+    let dead = Arc::new(AtomicBool::new(false));
+    let is_dead = dead.clone();
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Ok((mut client, _)) = relay.accept().await {
+            let mut server = TcpStream::connect(doh).await.unwrap();
+            let dies = std::mem::take(&mut first).then(|| is_dead.clone());
+            tokio::spawn(async move {
+                let (mut from_client, mut from_server) = (vec![0u8; 16_384], vec![0u8; 16_384]);
+                loop {
+                    let sent = tokio::select! {
+                        Ok(n) = client.read(&mut from_client) => {
+                            if dies.as_ref().is_some_and(|d| d.load(Ordering::SeqCst)) {
+                                std::future::pending::<()>().await;
+                            }
+                            server.write_all(&from_client[..n]).await.is_ok() && n > 0
+                        }
+                        Ok(n) = server.read(&mut from_server) => {
+                            client.write_all(&from_server[..n]).await.is_ok() && n > 0
+                        }
+                        else => false,
+                    };
+                    if !sent {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+
+    let resolver = Resolver::new(ResolverConfig {
+        forwarders: vec![Upstream {
+            addr,
+            protocol: Protocol::Https {
+                server_name: Some("localhost".into()),
+                path: "/dns-query".into(),
+            },
+        }],
+        forwarder_roots: vec![tls.der.clone()],
+        dnssec_validation: false,
+        query_timeout: Duration::from_millis(300),
+        ..ResolverConfig::default()
+    });
+    resolver
+        .resolve("www.enc.test", RecordType::A)
+        .await
+        .unwrap();
+    dead.store(true, Ordering::SeqCst);
+    assert!(
+        resolver
+            .resolve("ns.enc.test", RecordType::A)
+            .await
+            .is_err()
+    );
+    let again = resolver.resolve("ns.enc.test", RecordType::A).await;
+    assert!(again.is_ok(), "still using the dead connection: {again:?}");
+}

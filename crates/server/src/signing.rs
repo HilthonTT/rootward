@@ -170,14 +170,40 @@ pub fn sign(
         }
     }
     let (ksk, zsk) = zone_keys(&config.keys, origin)?;
+    sign_with(origin, records, config, &ksk, &zsk)
+}
+
+/// Signs `records` without touching the disk, to check that it can be done:
+/// keys that don't exist yet are generated in memory only.
+pub fn sign_dry_run(
+    origin: &str,
+    records: Vec<Record>,
+    config: &SigningConfig,
+) -> Result<Vec<Record>, String> {
+    let (ksk_path, zsk_path) = key_paths(&config.keys, origin);
+    let key = |path: &Path, ksk| match path.exists() {
+        true => load_or_create_key(path, ksk),
+        false => SigningKey::generate(ksk).map_err(|e| e.to_string()),
+    };
+    let (ksk, zsk) = (key(&ksk_path, true)?, key(&zsk_path, false)?);
+    sign_with(origin, records, config, &ksk, &zsk)
+}
+
+fn sign_with(
+    origin: &str,
+    records: Vec<Record>,
+    config: &SigningConfig,
+    ksk: &SigningKey,
+    zsk: &SigningKey,
+) -> Result<Vec<Record>, String> {
     let validity = config.validity.as_secs().clamp(3600, u32::MAX as u64 / 2) as u32;
     let inception = now().wrapping_sub(3600);
     let expiration = now().wrapping_add(validity);
     sign_zone_with(
         origin,
         records,
-        &ksk,
-        &zsk,
+        ksk,
+        zsk,
         inception,
         expiration,
         &config.denial,

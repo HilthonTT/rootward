@@ -139,6 +139,30 @@ pub fn load_zones(configs: &[ZoneConfig]) -> Result<ZoneSet, String> {
     ZoneSet::new(zones)
 }
 
+/// Like [`load_zones`], but only checks that the zones would load: zones to
+/// be signed are signed with throw-away keys if they have none yet, and
+/// nothing is written to disk.
+pub fn check_zones(configs: &[ZoneConfig]) -> Result<ZoneSet, String> {
+    reject_duplicates(configs)?;
+    let mut zones = Vec::new();
+    for config in configs {
+        let zone = match &config.source {
+            ZoneSource::Primary {
+                file,
+                signing: Some(signing),
+            } => {
+                let records = read_records(&config.origin, file)?;
+                let signed = signing::sign_dry_run(&config.origin, records, signing)
+                    .map_err(|e| format!("{}: {e}", file.display()))?;
+                Some(Zone::new(&config.origin, signed)?)
+            }
+            _ => config.load()?,
+        };
+        zones.extend(zone);
+    }
+    ZoneSet::new(zones)
+}
+
 fn reject_duplicates(configs: &[ZoneConfig]) -> Result<(), String> {
     let mut seen = HashSet::new();
     match configs.iter().find(|c| !seen.insert(&c.origin)) {
@@ -463,8 +487,14 @@ impl ZoneManager {
             }
             match transfer::axfr(primary, &config.origin, TRANSFER_TIMEOUT).await {
                 Ok(records) => {
-                    let zone = Zone::new(&config.origin, records)?
-                        .with_transfer_acl(config.allow_transfer.clone());
+                    let zone = match Zone::new(&config.origin, records) {
+                        Ok(zone) => zone.with_transfer_acl(config.allow_transfer.clone()),
+                        Err(e) => {
+                            // Another primary may have a usable copy.
+                            errors.push(format!("{primary}: {e}"));
+                            continue;
+                        }
+                    };
                     tracing::info!(
                         zone = %name::fqdn(&config.origin), %primary,
                         serial = zone.serial(), records = zone.record_count(), "zone transferred in"

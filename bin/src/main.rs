@@ -14,7 +14,8 @@ use rootward_proto::dnssec::sign::{Denial, sign_zone_with};
 use rootward_proto::{RData, Record, name, zonefile};
 use rootward_resolver::Resolver;
 use rootward_server::{
-    Acl, CertStore, Handler, RateLimiter, Server, Zone, ZoneManager, load_zones, signing,
+    Acl, CertStore, Handler, RateLimiter, Server, Zone, ZoneManager, check_zones, load_zones,
+    signing,
 };
 
 use crate::config::Config;
@@ -112,7 +113,11 @@ fn run_server(config_path: Option<&Path>, check: bool) -> Result<(), String> {
         None => Config::default(),
     };
     let zone_configs = config.zone_configs()?;
-    let zones = load_zones(&zone_configs)?;
+    let zones = if check {
+        check_zones(&zone_configs)?
+    } else {
+        load_zones(&zone_configs)?
+    };
     for zone in zones.zones() {
         tracing::info!(
             zone = %name::fqdn(zone.origin()),

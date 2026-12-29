@@ -9,7 +9,7 @@ use rootward_proto::dnssec::{now, verify};
 use rootward_proto::{Record, RecordType, zonefile};
 use rootward_server::signing::{self, SigningConfig};
 use rootward_server::{
-    Acl, Handler, Zone, ZoneConfig, ZoneManager, ZoneSet, ZoneSource, load_zones,
+    Acl, Handler, Zone, ZoneConfig, ZoneManager, ZoneSet, ZoneSource, check_zones, load_zones,
 };
 
 const ZONE: &str = "$ORIGIN signed.test.\n$TTL 300\n@ SOA ns host 7 60 30 600 60\n@ NS ns\nns A 192.0.2.1\nwww A 192.0.2.10\n";
@@ -85,6 +85,23 @@ async fn zones_are_signed_on_load_and_reload() {
     assert_eq!(zone2.serial(), 8);
     let new = zone2.records();
     assert!(!verify::signatures_for(&new, "new.signed.test", RecordType::A).is_empty());
+}
+
+#[test]
+fn checking_a_signed_zone_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("z.zone"), ZONE).unwrap();
+    let zones = check_zones(&[config(dir.path(), Denial::Nsec)]).unwrap();
+    assert!(zones.get("signed.test").unwrap().is_signed());
+    assert!(!dir.path().join("keys").exists());
+
+    // Settings that signing would reject are found too.
+    let too_many = Denial::Nsec3 {
+        iterations: 500,
+        salt: vec![],
+        opt_out: false,
+    };
+    assert!(check_zones(&[config(dir.path(), too_many)]).is_err());
 }
 
 #[tokio::test]

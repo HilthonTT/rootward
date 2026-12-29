@@ -195,9 +195,19 @@ impl EncryptedClient {
             }
         };
         // Connection setup costs extra round trips, like TCP.
-        tokio::time::timeout(wait * 2, exchange)
+        let result = tokio::time::timeout(wait * 2, exchange)
             .await
-            .map_err(|_| Error::Timeout)?
+            .unwrap_or(Err(Error::Timeout));
+        // An HTTP/2 connection whose peer or NAT binding silently vanished
+        // looks open until TCP gives up, many minutes later. After a timeout,
+        // start over with a new one; queries in progress on the old one keep
+        // it alive. (If the lock is taken, somebody is connecting already.)
+        if matches!(result, Err(Error::Timeout))
+            && let Ok(mut conns) = self.doh_conns.try_lock()
+        {
+            conns.remove(&upstream.addr);
+        }
+        result
     }
 
     async fn connect(
@@ -331,6 +341,7 @@ impl EncryptedClient {
 
 async fn dot_roundtrip(stream: &mut TlsStream<TcpStream>, framed: &[u8]) -> Result<Vec<u8>> {
     stream.write_all(framed).await?;
+    stream.flush().await?;
     let len = stream.read_u16().await? as usize;
     let mut buf = vec![0u8; len];
     stream.read_exact(&mut buf).await?;

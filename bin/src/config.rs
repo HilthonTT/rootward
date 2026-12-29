@@ -257,6 +257,12 @@ impl Config {
             // and means "no idle timeout" to QUIC.
             return Err("server.tcp_idle_timeout_secs must be greater than zero".into());
         }
+        if self.recursion.query_timeout_ms == 0 || self.recursion.max_queries_per_request == 0 {
+            return Err(
+                "recursion.query_timeout_ms and max_queries_per_request must be greater than zero"
+                    .into(),
+            );
+        }
         if self.cache.max_entries == 0 {
             return Err("cache.max_entries must be greater than zero".into());
         }

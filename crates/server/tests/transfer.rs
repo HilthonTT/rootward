@@ -227,3 +227,82 @@ async fn ixfr_from_current_serial_is_a_single_soa() {
     assert_eq!(resp.answers[0].rtype(), RecordType::SOA);
     assert_eq!(resp.answers.last().unwrap().rtype(), RecordType::SOA);
 }
+
+/// A primary that serves a zone without NS records, which is invalid.
+async fn invalid_primary() -> SocketAddr {
+    use rootward_proto::{Message, zonefile};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let text = "$TTL 300\n@ SOA ns host 9 60 30 600 60\nwww A 192.0.2.99\n";
+    let mut records = zonefile::parse(text, "xfer.test", "t").unwrap();
+    records.push(records[0].clone());
+    let answer = move |query: &[u8]| {
+        let query = Message::from_bytes(query).unwrap();
+        let mut resp = Message::response_to(&query);
+        resp.header.authoritative = true;
+        resp.answers = match query.questions[0].qtype {
+            RecordType::SOA => vec![records[0].clone()],
+            _ => records.clone(),
+        };
+        resp.to_bytes(4096).unwrap()
+    };
+    let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = udp.local_addr().unwrap();
+    let tcp = tokio::net::TcpListener::bind(addr).await.unwrap();
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 4096];
+        loop {
+            tokio::select! {
+                Ok((len, peer)) = udp.recv_from(&mut buf) => {
+                    udp.send_to(&answer(&buf[..len]), peer).await.unwrap();
+                }
+                Ok((mut stream, _)) = tcp.accept() => {
+                    let len = stream.read_u16().await.unwrap() as usize;
+                    let mut query = vec![0u8; len];
+                    stream.read_exact(&mut query).await.unwrap();
+                    let resp = answer(&query);
+                    stream.write_u16(resp.len() as u16).await.unwrap();
+                    stream.write_all(&resp).await.unwrap();
+                }
+            }
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn an_invalid_zone_on_one_primary_does_not_hide_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("z.zone");
+    std::fs::write(&file, ZONE_V1).unwrap();
+    let good_cfg = vec![ZoneConfig {
+        origin: "xfer.test".into(),
+        source: ZoneSource::Primary {
+            file,
+            signing: None,
+        },
+        allow_transfer: Acl::parse(&["127.0.0.1"]).unwrap(),
+        notify: vec![],
+    }];
+    let (good, good_addr) = bind(handler_for(&good_cfg)).await;
+    tokio::spawn(good.run(std::future::pending()));
+
+    let handler = handler_for(&[]);
+    let config = ZoneConfig {
+        origin: "xfer.test".into(),
+        source: ZoneSource::Secondary {
+            primaries: vec![invalid_primary().await, good_addr],
+            file: None,
+        },
+        allow_transfer: Acl::default(),
+        notify: vec![],
+    };
+    ZoneManager::new(vec![config], handler.clone()).start();
+    for _ in 0..50 {
+        if let Some(zone) = handler.zones().get("xfer.test") {
+            assert_eq!(zone.serial(), 1);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the zone was never transferred");
+}

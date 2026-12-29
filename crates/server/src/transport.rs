@@ -679,6 +679,9 @@ impl Drop for Busy {
     }
 }
 
+/// How long saying goodbye may take when closing a connection.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Queries answered at once on one connection; more wait to be read.
 const MAX_PIPELINED: usize = 32;
 
@@ -738,6 +741,8 @@ async fn serve_connection<S>(
         }
     }
     read.abort();
+    // Over TLS this tells the client that nothing was cut off.
+    let _ = timeout(CLOSE_TIMEOUT, writer.shutdown()).await;
 }
 
 /// Reads one length-prefixed message, or `None` when the connection is
@@ -768,12 +773,64 @@ async fn write_replies<W: AsyncWrite + Unpin>(
             .await
             .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
     }
-    Ok(())
+    // A TLS stream may still hold the end of a reply that the socket had no
+    // room for; only a flush is sure to send it.
+    timeout(idle, writer.flush())
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn long_replies_over_tls_arrive_whole() {
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let server = rustls::ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                rustls_pki_types::PrivatePkcs8KeyDer::from(signing_key.serialize_der()).into(),
+            )
+            .unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.der().clone()).unwrap();
+        let client = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+
+        // A connection that takes only 1 KiB until the client reads.
+        let (near, far) = tokio::io::duplex(1024);
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
+        let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
+        let (writer, reader) = tokio::join!(
+            TlsAcceptor::from(Arc::new(server)).accept(near),
+            connector.connect(name, far)
+        );
+        let (mut writer, mut reader) = (writer.unwrap(), reader.unwrap());
+        // The writer stays open, as on a connection waiting for more queries.
+        let write = async {
+            let sent = write_replies(&mut writer, vec![vec![7; 9000]], Duration::from_secs(5));
+            sent.await.unwrap();
+            std::future::pending::<()>().await
+        };
+        let read = async {
+            let mut buf = vec![0; 9002];
+            reader.read_exact(&mut buf).await.unwrap();
+        };
+        tokio::select! {
+            _ = write => unreachable!(),
+            read = timeout(Duration::from_secs(3), read) => read.expect("the whole reply"),
+        }
+    }
 
     #[tokio::test]
     async fn refused_connections_leave_no_trace() {

@@ -47,6 +47,11 @@ All notable changes to this project are documented here. The format follows
 - **Security:** QUIC packets with a forged source address took connection slots, which TCP, DoT, DoH and DoQ share. DNS-over-QUIC clients now have to confirm their address first, which costs new connections one round trip.
 - **Security:** answers to RRSIG questions got the `AD` flag although nothing signs an RRSIG record, so forged ones were passed on as authentic.
 - **Security:** a DS record with a SHA-1 digest was accepted even when the zone also has one with SHA-256 or SHA-384 (RFC 4509 section 3), and one signed by the child zone itself was accepted at all.
+- `rootward --check` created missing DNSSEC keys and raised the saved zone serial. Run as root, that left keys the service couldn't read. It no longer writes anything.
+- The end of a long reply over DNS-over-TLS could stay in the server's buffer when the client read slowly, so the client waited in vain.
+- A DNS-over-HTTPS forwarder whose connection died silently (as after a NAT timeout) failed every query until the operating system gave up on it. A new connection is made after a timeout.
+- A secondary zone whose first primary sends an invalid zone is transferred from the next one.
+- `recursion.query_timeout_ms = 0` and `max_queries_per_request = 0`, which make every lookup fail, are rejected.
 - A name that exists only as part of a longer one (`b.example` when there is `a.b.example`) could get NXDOMAIN from cached NSEC records (`recursion.aggressive_nsec`). So could names matching a wildcard of that kind.
 - An NSEC record that lists record types no longer proves that a name has none when the question is ANY.
 - An answer that follows a wildcard CNAME into another zone keeps the proof for the wildcard. Validating clients behind rootward rejected such answers.
