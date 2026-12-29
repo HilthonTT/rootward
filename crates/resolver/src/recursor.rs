@@ -39,6 +39,11 @@ const MAX_PARALLEL: usize = 3;
 /// (RFC 9156 section 2.3, MAX_MINIMISE_COUNT).
 const MAX_MINIMISE_QUERIES: usize = 10;
 const MAX_DELEGATIONS: usize = 10_000;
+/// Signature checks per client request. Checking is slow, and a hostile
+/// zone can send any number of keys and signatures that all have to be tried
+/// against each other (KeyTrap, CVE-2023-50387). Ordinary requests need one
+/// or two per zone and record set.
+const MAX_SIGNATURE_CHECKS: u32 = 200;
 
 /// IANA root server addresses (<https://www.iana.org/domains/root/servers>).
 pub const ROOT_HINTS: &[&str] = &[
@@ -128,11 +133,24 @@ pub(crate) struct Ctx {
     /// This request ran into its own query budget or nesting limit, so a
     /// validation failure says nothing about the zone and isn't cached.
     pub(crate) exhausted: bool,
+    /// Signatures checked so far.
+    signature_checks: u32,
     /// The first DNSSEC failure seen, reported as an Extended DNS Error.
     bogus_reason: Option<ExtendedError>,
 }
 
 impl Ctx {
+    /// Accounts for checking one more signature. False when this request
+    /// has checked as many as it may, which makes what's left bogus.
+    pub(crate) fn may_check_signature(&mut self) -> bool {
+        if self.signature_checks >= MAX_SIGNATURE_CHECKS {
+            self.exhausted = true;
+            return false;
+        }
+        self.signature_checks += 1;
+        true
+    }
+
     /// Records why validation failed, unless an earlier failure (usually
     /// the root cause) is already recorded.
     pub(crate) fn bogus(&mut self, code: u16, text: impl Into<String>) {

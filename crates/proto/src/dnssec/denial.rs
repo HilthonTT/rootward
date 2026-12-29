@@ -3,7 +3,9 @@
 //! These functions check the *logic* of a proof. The caller is responsible
 //! for verifying the signatures on the NSEC/NSEC3 records first.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use data_encoding::BASE32HEX_NOPAD;
 use ring::digest;
@@ -22,13 +24,6 @@ fn nsecs(records: &[Record]) -> impl Iterator<Item = (&str, String, &[RecordType
         RData::NSEC { next, types } => {
             Some((r.name.as_str(), next.to_ascii_lowercase(), types.as_slice()))
         }
-        _ => None,
-    })
-}
-
-fn nsec3s(records: &[Record]) -> impl Iterator<Item = (&Record, &Nsec3)> {
-    records.iter().filter_map(|r| match &r.rdata {
-        RData::NSEC3(n) => Some((r, n)),
         _ => None,
     })
 }
@@ -156,92 +151,148 @@ pub fn nsec3_hash(name: &str, salt: &[u8], iterations: u16) -> Option<Vec<u8>> {
     Some(hash)
 }
 
-/// Decoded owner hash and zone of an NSEC3 record.
-fn nsec3_owner(rec: &Record) -> Option<(Vec<u8>, String)> {
-    let labels = name::split(&rec.name);
+/// The NSEC3 records of one response.
+///
+/// Hashing is the expensive part of an NSEC3 proof, and the sender chooses
+/// how many records and iterations there are (CVE-2023-50868). Each name is
+/// therefore hashed at most once per set, however many records it is compared
+/// with. That takes one set of hash parameters: a zone uses the same ones for
+/// all NSEC3 records of a response (RFC 5155 section 7.2), so records that
+/// differ from the first are ignored.
+struct Nsec3Set<'a> {
+    records: Vec<Nsec3Entry<'a>>,
+    hashes: RefCell<HashMap<String, Option<Vec<u8>>>>,
+}
+
+struct Nsec3Entry<'a> {
+    owner_hash: Vec<u8>,
+    zone: String,
+    data: &'a Nsec3,
+}
+
+impl<'a> Nsec3Set<'a> {
+    fn new(records: &'a [Record]) -> Nsec3Set<'a> {
+        let mut entries: Vec<Nsec3Entry<'a>> = Vec::new();
+        for rec in records {
+            let RData::NSEC3(data) = &rec.rdata else {
+                continue;
+            };
+            if data.hash_algorithm != 1 || data.iterations > MAX_NSEC3_ITERATIONS {
+                continue;
+            }
+            if entries.first().is_some_and(|first| {
+                first.data.iterations != data.iterations || first.data.salt != data.salt
+            }) {
+                continue;
+            }
+            if let Some((owner_hash, zone)) = nsec3_owner(&rec.name) {
+                entries.push(Nsec3Entry {
+                    owner_hash,
+                    zone,
+                    data,
+                });
+            }
+        }
+        Nsec3Set {
+            records: entries,
+            hashes: RefCell::default(),
+        }
+    }
+
+    fn hash(&self, name: &str) -> Option<Vec<u8>> {
+        let params = self.records.first()?.data;
+        self.hashes
+            .borrow_mut()
+            .entry(name.to_string())
+            .or_insert_with(|| nsec3_hash(name, &params.salt, params.iterations))
+            .clone()
+    }
+
+    /// The record whose owner is the hash of `name`.
+    fn matching(&self, name: &str) -> Option<&'a Nsec3> {
+        let hash = self.hash(name)?;
+        self.records
+            .iter()
+            .find(|e| e.owner_hash == hash && name::is_subdomain(name, &e.zone))
+            .map(|e| e.data)
+    }
+
+    /// The record whose span contains the hash of `name`.
+    fn covering(&self, name: &str) -> Option<&'a Nsec3> {
+        let hash = self.hash(name)?;
+        self.records
+            .iter()
+            .find(|e| {
+                nsec3_span_covers(&e.owner_hash, &e.data.next_hashed, &hash)
+                    && name::is_subdomain(name, &e.zone)
+            })
+            .map(|e| e.data)
+    }
+
+    /// Closest-encloser proof (RFC 5155 section 8.3). Returns the closest
+    /// encloser and the covering NSEC3 of the next-closer name.
+    fn closest_encloser(&self, qname: &str, zone: &str) -> Option<(String, &'a Nsec3)> {
+        let ancestors = name::ancestors(qname);
+        for (i, candidate) in ancestors.iter().enumerate().skip(1) {
+            if !name::is_subdomain(candidate, zone) {
+                break;
+            }
+            if let Some(n) = self.matching(candidate) {
+                // A closest encloser at a delegation or DNAME belongs to a zone
+                // that is not authoritative for the names below it.
+                if is_ancestor_cut(candidate, &n.types, qname) {
+                    return None;
+                }
+                let cover = self.covering(&ancestors[i - 1])?;
+                return Some((candidate.clone(), cover));
+            }
+        }
+        None
+    }
+}
+
+/// The hash and zone in an NSEC3 record's owner name.
+pub fn nsec3_owner(owner: &str) -> Option<(Vec<u8>, String)> {
+    let labels = name::split(owner);
     let first = labels.first()?.to_ascii_uppercase();
     let hash = BASE32HEX_NOPAD.decode(first.as_bytes()).ok()?;
     Some((hash, labels[1..].join(".")))
 }
 
-fn hash_for(n: &Nsec3, name: &str) -> Option<Vec<u8>> {
-    if n.hash_algorithm != 1 || n.iterations > MAX_NSEC3_ITERATIONS {
-        return None;
-    }
-    nsec3_hash(name, &n.salt, n.iterations)
-}
-
-pub fn nsec3_matches(rec: &Record, n: &Nsec3, name: &str) -> bool {
-    let Some((owner_hash, zone)) = nsec3_owner(rec) else {
-        return false;
-    };
-    name::is_subdomain(name, &zone) && hash_for(n, name).is_some_and(|h| h == owner_hash)
-}
-
-pub fn nsec3_covers(rec: &Record, n: &Nsec3, name: &str) -> bool {
-    let Some((owner_hash, zone)) = nsec3_owner(rec) else {
-        return false;
-    };
-    if !name::is_subdomain(name, &zone) {
-        return false;
-    }
-    let Some(h) = hash_for(n, name) else {
-        return false;
-    };
-    if owner_hash < n.next_hashed {
-        owner_hash < h && h < n.next_hashed
+/// True when `hash` lies strictly between an NSEC3 record's owner hash and
+/// its next hash.
+pub fn nsec3_span_covers(owner_hash: &[u8], next_hash: &[u8], hash: &[u8]) -> bool {
+    if owner_hash < next_hash {
+        owner_hash < hash && hash < next_hash
     } else {
-        h > owner_hash || h < n.next_hashed
+        // The last record in the chain wraps around to the first.
+        hash > owner_hash || hash < next_hash
     }
 }
 
 /// NSEC3 proof that `qname` exists without `qtype` records.
 pub fn nsec3_nodata(records: &[Record], qname: &str, qtype: RecordType) -> bool {
-    nsec3s(records).any(|(rec, n)| {
-        nsec3_matches(rec, n, qname) && nodata_bitmap_usable(&n.types, qname, qtype)
-    })
-}
-
-/// Closest-encloser proof (RFC 5155 section 8.3). Returns the closest
-/// encloser and the covering NSEC3 of the next-closer name.
-fn closest_encloser<'a>(
-    records: &'a [Record],
-    qname: &str,
-    zone: &str,
-) -> Option<(String, &'a Nsec3)> {
-    let ancestors = name::ancestors(qname);
-    for (i, candidate) in ancestors.iter().enumerate().skip(1) {
-        if !name::is_subdomain(candidate, zone) {
-            break;
-        }
-        if let Some((_, n)) = nsec3s(records).find(|(r, n)| nsec3_matches(r, n, candidate)) {
-            // A closest encloser at a delegation or DNAME belongs to a zone
-            // that is not authoritative for the names below it.
-            if is_ancestor_cut(candidate, &n.types, qname) {
-                return None;
-            }
-            let next_closer = &ancestors[i - 1];
-            let cover = nsec3s(records).find(|(r, n)| nsec3_covers(r, n, next_closer))?;
-            return Some((candidate.clone(), cover.1));
-        }
-    }
-    None
+    Nsec3Set::new(records)
+        .matching(qname)
+        .is_some_and(|n| nodata_bitmap_usable(&n.types, qname, qtype))
 }
 
 /// NSEC3 proof that `qname` does not exist and no wildcard matches it.
 pub fn nsec3_nxdomain(records: &[Record], qname: &str, zone: &str) -> bool {
-    let Some((ce, _)) = closest_encloser(records, qname, zone) else {
+    let set = Nsec3Set::new(records);
+    let Some((ce, _)) = set.closest_encloser(qname, zone) else {
         return false;
     };
-    let wildcard = name::join("*", &ce);
-    nsec3s(records).any(|(r, n)| nsec3_covers(r, n, &wildcard))
+    set.covering(&name::join("*", &ce)).is_some()
 }
 
 /// Whether the denial of `qname` rests on an NSEC3 opt-out span. An unsigned
 /// delegation may hide in one, so such a denial isn't authenticated: AD must
 /// not be set (RFC 5155 section 9.2).
 pub fn nsec3_opted_out(records: &[Record], qname: &str, zone: &str) -> bool {
-    closest_encloser(records, qname, zone).is_some_and(|(_, n)| n.flags & Nsec3::OPT_OUT != 0)
+    Nsec3Set::new(records)
+        .closest_encloser(qname, zone)
+        .is_some_and(|(_, n)| n.flags & Nsec3::OPT_OUT != 0)
 }
 
 /// Proof that a wildcard-expanded answer was legitimate (RFC 4035 section
@@ -258,7 +309,7 @@ pub fn wildcard_answer_proven(records: &[Record], owner: &str, sig_labels: u8) -
     // forged expansion below a name that does exist.
     let next_closer = name::suffix(owner, labels + 1);
     nsecs(records).any(|(o, n, t)| nsec_denies(o, &n, t, &next_closer))
-        || nsec3s(records).any(|(rec, n)| nsec3_covers(rec, n, &next_closer))
+        || Nsec3Set::new(records).covering(&next_closer).is_some()
 }
 
 /// NSEC proof of a NODATA answer synthesized from a wildcard: `qname`
@@ -288,12 +339,12 @@ pub fn nsec3_wildcard_nodata(
     qtype: RecordType,
     zone: &str,
 ) -> bool {
-    let Some((ce, _)) = closest_encloser(records, qname, zone) else {
+    let set = Nsec3Set::new(records);
+    let Some((ce, _)) = set.closest_encloser(qname, zone) else {
         return false;
     };
-    let wildcard = name::join("*", &ce);
-    nsec3s(records)
-        .any(|(rec, n)| nsec3_matches(rec, n, &wildcard) && bitmap_denies(&n.types, qtype))
+    set.matching(&name::join("*", &ce))
+        .is_some_and(|n| bitmap_denies(&n.types, qtype))
 }
 
 /// Proof that the delegation `child` has no DS records, making the child
@@ -303,13 +354,15 @@ pub fn proves_no_ds(records: &[Record], child: &str, parent_zone: &str) -> bool 
     if nsecs(records).any(|(owner, _, types)| owner == child && is_insecure_delegation(types)) {
         return true;
     }
-    if nsec3s(records)
-        .any(|(rec, n)| nsec3_matches(rec, n, child) && is_insecure_delegation(&n.types))
+    let set = Nsec3Set::new(records);
+    if set
+        .matching(child)
+        .is_some_and(|n| is_insecure_delegation(&n.types))
     {
         return true;
     }
     matches!(
-        closest_encloser(records, child, parent_zone),
+        set.closest_encloser(child, parent_zone),
         Some((_, cover)) if cover.flags & Nsec3::OPT_OUT != 0
     )
 }
@@ -332,6 +385,37 @@ mod tests {
             BASE32HEX_NOPAD.encode(&h).to_ascii_lowercase(),
             "35mthgpgcu1qg68fab165klnsnk3dpvl"
         );
+    }
+
+    #[test]
+    fn nsec3_records_with_other_parameters_are_ignored() {
+        // One zone, two chains: only the first one's parameters are hashed.
+        let rec = |salt: &[u8]| {
+            let hash = nsec3_hash("www.example", salt, 0).unwrap();
+            Record::new(
+                format!(
+                    "{}.example",
+                    BASE32HEX_NOPAD.encode(&hash).to_ascii_lowercase()
+                ),
+                60,
+                RData::NSEC3(Nsec3 {
+                    hash_algorithm: 1,
+                    flags: 0,
+                    iterations: 0,
+                    salt: salt.to_vec(),
+                    next_hashed: hash,
+                    types: vec![RecordType::A],
+                }),
+            )
+        };
+        let records = [rec(&[1]), rec(&[2]), rec(&[1])];
+        let set = Nsec3Set::new(&records);
+        assert_eq!(set.records.len(), 2);
+        assert!(set.matching("www.example").is_some());
+        assert!(set.covering("www.example").is_none());
+        assert_eq!(set.hashes.borrow().len(), 1, "hashed once");
+        assert!(nsec3_nodata(&records, "www.example", RecordType::AAAA));
+        assert!(!nsec3_nodata(&records, "www.example", RecordType::A));
     }
 
     #[test]

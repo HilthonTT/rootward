@@ -6,10 +6,10 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use rootward_proto::dnssec::denial;
 use rootward_proto::{RData, Rcode, Record, RecordType, name, zonefile};
 
 use crate::acl::Acl;
+use crate::denial_index::DenialIndex;
 
 const MAX_CNAME_CHAIN: usize = 8;
 
@@ -33,6 +33,7 @@ pub struct Zone {
     names: HashSet<String>,
     soa: Record,
     signed: bool,
+    denial: DenialIndex,
     /// Clients allowed to transfer the zone (AXFR/IXFR).
     allow_transfer: Acl,
 }
@@ -120,6 +121,7 @@ impl Zone {
             .is_some_and(|recs| recs.iter().any(|r| r.rtype() == RecordType::DNSKEY));
 
         Ok(Zone {
+            denial: DenialIndex::new(&origin, &nodes),
             origin,
             nodes,
             names,
@@ -471,52 +473,30 @@ impl Zone {
         !self.rrset(owner, RecordType::NSEC).is_empty()
     }
 
-    fn all_of(&self, rtype: RecordType) -> impl Iterator<Item = &Record> {
-        self.nodes
-            .values()
-            .flatten()
-            .filter(move |r| r.rtype() == rtype)
-    }
-
     fn nsec_covering(&self, target: &str) -> Vec<Record> {
-        let mut out = Vec::new();
-        for rec in self.all_of(RecordType::NSEC) {
-            if let RData::NSEC { next, .. } = &rec.rdata
-                && denial::nsec_covers(&rec.name, next, target)
-            {
-                out.push(rec.clone());
-                out.extend(self.sigs(&rec.name, RecordType::NSEC));
-            }
-        }
-        out
+        self.denial
+            .nsec_covering(target)
+            .map(|owner| self.signed_rrset(owner, RecordType::NSEC, true))
+            .unwrap_or_default()
     }
 
-    fn nsec3_where(
-        &self,
-        pred: impl Fn(&Record, &rootward_proto::rdata::Nsec3) -> bool,
-    ) -> Vec<Record> {
-        let mut out = Vec::new();
-        for rec in self.all_of(RecordType::NSEC3) {
-            if let RData::NSEC3(n) = &rec.rdata
-                && pred(rec, n)
-            {
-                out.push(rec.clone());
-                out.extend(self.sigs(&rec.name, RecordType::NSEC3));
-            }
-        }
-        out
+    fn nsec3_records(&self, owners: Vec<&str>) -> Vec<Record> {
+        owners
+            .into_iter()
+            .flat_map(|owner| self.signed_rrset(owner, RecordType::NSEC3, true))
+            .collect()
     }
 
     fn has_nsec3_match(&self, target: &str) -> bool {
-        !self.nsec3_matching(target).is_empty()
+        !self.denial.nsec3_matching(target).is_empty()
     }
 
     fn nsec3_matching(&self, target: &str) -> Vec<Record> {
-        self.nsec3_where(|r, n| denial::nsec3_matches(r, n, target))
+        self.nsec3_records(self.denial.nsec3_matching(target))
     }
 
     fn nsec3_covering(&self, target: &str) -> Vec<Record> {
-        self.nsec3_where(|r, n| denial::nsec3_covers(r, n, target))
+        self.nsec3_records(self.denial.nsec3_covering(target))
     }
 
     /// RFC 5155 closest-encloser proof: NSEC3 matching the closest encloser

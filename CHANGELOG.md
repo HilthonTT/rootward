@@ -40,6 +40,9 @@ All notable changes to this project are documented here. The format follows
 - The README is shorter; the details moved to `docs/`, which release archives now include.
 
 ### Fixed
+- **Security:** one response could make the resolver check hundreds of thousands of signatures by combining many keys and signatures with the same key tag (KeyTrap, CVE-2023-50387). The checks are now limited to 16 per record set and 200 per client request.
+- **Security:** the resolver hashed a name again for every NSEC3 record it was compared with, so a response with many records and iterations kept a CPU core busy (CVE-2023-50868). Each name is now hashed once.
+- **Security:** a negative answer from a hosted signed zone searched all its NSEC or NSEC3 records, hashing the name for each, so queries for random names in a large zone could overload the server. The records are now indexed.
 - NSEC and NSEC3 type bitmaps whose windows are repeated or out of order are rejected as malformed (RFC 4034 section 4.1.2). Found by fuzzing.
 - The validator now checks the "no closer match" proof for wildcard-expanded answers and wildcard NODATA responses, and accepts CNAMEs synthesized from a validated DNAME.
 - Authoritative NODATA answers for DS at an NSEC3 opt-out delegation include the closest-encloser proof.

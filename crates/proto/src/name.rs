@@ -216,6 +216,19 @@ pub fn canonical_cmp(a: &str, b: &str) -> Ordering {
     la.iter().rev().cmp(lb.iter().rev())
 }
 
+/// A name in a form that sorts in canonical DNSSEC order: its lowercase
+/// labels, rightmost first.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CanonicalKey(Vec<Vec<u8>>);
+
+/// The sort key equivalent to [`canonical_cmp`], for sorting and searching
+/// many names without parsing them again for each comparison.
+pub fn canonical_key(name: &str) -> CanonicalKey {
+    let mut labels = to_labels(name).unwrap_or_default();
+    labels.reverse();
+    CanonicalKey(labels)
+}
+
 /// Uncompressed lowercase wire form of a name.
 pub fn to_wire(name: &str) -> Result<Vec<u8>> {
     let mut out = Vec::new();
@@ -300,5 +313,6 @@ mod tests {
                 r"\200.z.example",
             ]
         );
+        assert!(names.is_sorted_by_key(|n| canonical_key(n)));
     }
 }

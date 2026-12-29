@@ -3,6 +3,7 @@
 
 pub mod acl;
 pub mod authority;
+mod denial_index;
 pub mod doh;
 mod doq;
 pub mod handler;

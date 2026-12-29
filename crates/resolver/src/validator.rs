@@ -25,6 +25,10 @@ const FAILURE_TTL: Duration = Duration::from_secs(10);
 /// Upper bound on cached zone-trust entries.
 pub(crate) const MAX_TRUST_ENTRIES: usize = 10_000;
 
+/// Signature checks for one record set. More than a few are only needed when
+/// keys share a key tag, which honest zones avoid.
+const MAX_CHECKS_PER_RRSET: usize = 16;
+
 /// Distinct (owner, type) pairs of non-RRSIG records, in order.
 fn rrsets(records: &[Record]) -> Vec<(String, RecordType)> {
     let mut out: Vec<(String, RecordType)> = Vec::new();
@@ -152,6 +156,9 @@ impl Resolver {
                 self.validate_proof_rrset(&rrset, &sigs, zone_hint, depth, ctx)
                     .await,
             );
+            if security == Security::Bogus {
+                break;
+            }
         }
         if security == Security::Secure {
             Security::Secure
@@ -202,6 +209,7 @@ impl Resolver {
         let supported: Vec<&Rrsig> = sigs
             .iter()
             .filter(|s| crypto::algorithm_supported(s.algorithm))
+            .take(MAX_CHECKS_PER_RRSET)
             .collect();
 
         if supported.is_empty() {
@@ -254,7 +262,8 @@ impl Resolver {
 
         let now = now();
         let mut last_error: Option<String> = None;
-        for sig in supported {
+        let mut checks = 0;
+        'signatures: for sig in supported {
             if !name::is_subdomain(owner, &sig.signer_name) {
                 continue;
             }
@@ -265,6 +274,11 @@ impl Resolver {
                     for key in keys.iter().filter(|k| {
                         k.algorithm == sig.algorithm && crypto::key_tag(k) == sig.key_tag
                     }) {
+                        checks += 1;
+                        if checks > MAX_CHECKS_PER_RRSET || !ctx.may_check_signature() {
+                            last_error = Some("too many signatures to check".into());
+                            break 'signatures;
+                        }
                         match verify::verify_rrset(rrset, sig, key, now) {
                             Ok(()) => {
                                 // RRSIG labels exclude a leading "*"; fewer
@@ -337,6 +351,9 @@ impl Resolver {
                 self.validate_proof_rrset(&rrset, &sigs, Some(&zone), depth, ctx)
                     .await,
             );
+            if security == Security::Bogus {
+                break;
+            }
         }
         if security != Security::Secure {
             return Security::Bogus;
@@ -467,6 +484,7 @@ impl Resolver {
             .filter(|d| {
                 crypto::algorithm_supported(d.algorithm) && crypto::digest_supported(d.digest_type)
             })
+            .take(MAX_CHECKS_PER_RRSET)
             .collect();
         if usable.is_empty() {
             return (ZoneTrust::Insecure, INSECURE_TTL);
@@ -496,12 +514,17 @@ impl Resolver {
         let sigs = verify::signatures_for(&answer.answers, zone, RecordType::DNSKEY);
         let now = now();
 
-        for ds in usable {
+        let mut checks = 0;
+        'keys: for ds in usable {
             for key in keys.iter().filter(|k| crypto::ds_matches(zone, k, ds)) {
                 for sig in sigs
                     .iter()
                     .filter(|s| s.key_tag == ds.key_tag && s.algorithm == key.algorithm)
                 {
+                    checks += 1;
+                    if checks > MAX_CHECKS_PER_RRSET || !ctx.may_check_signature() {
+                        break 'keys;
+                    }
                     if verify::verify_rrset(&rrset, sig, key, now).is_ok() {
                         let ttl = rrset
                             .iter()
