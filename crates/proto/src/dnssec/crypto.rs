@@ -11,8 +11,11 @@ pub fn algorithm_supported(alg: u8) -> bool {
     matches!(alg, 5 | 7 | 8 | 10 | 13 | 14 | 15)
 }
 
+/// The DS digest type SHA-1, too weak to rely on when there is another.
+pub const DIGEST_SHA1: u8 = 1;
+
 pub fn digest_supported(digest_type: u8) -> bool {
-    matches!(digest_type, 1 | 2 | 4)
+    matches!(digest_type, DIGEST_SHA1 | 2 | 4)
 }
 
 /// RFC 4034 appendix B key tag.

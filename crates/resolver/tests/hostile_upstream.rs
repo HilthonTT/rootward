@@ -3,9 +3,11 @@
 
 use std::net::SocketAddr;
 
+use rootward_proto::dnssec::crypto::ds_digest;
 use rootward_proto::dnssec::sign::{SigningKey, sign_zone};
 use rootward_proto::dnssec::{Security, now};
 use rootward_proto::message::MAX_MESSAGE_LEN;
+use rootward_proto::rdata::Ds;
 use rootward_proto::{Edns, Message, RData, Record, RecordType, zonefile};
 use rootward_resolver::{Resolver, ResolverConfig};
 use tokio::net::{TcpListener, UdpSocket};
@@ -36,7 +38,12 @@ async fn resolver(
         let q = &query.questions[0];
         let mut resp = Message::response_to(query);
         resp.edns = Some(Edns::new(4096, true));
-        resp.answers = pick(&root, &q.name, q.qtype);
+        resp.answers = match q.qtype {
+            RecordType::RRSIG => pick(&root, &q.name, RecordType::A),
+            t => pick(&root, &q.name, t),
+        };
+        resp.answers
+            .retain(|r| q.qtype != RecordType::RRSIG || r.rtype() == RecordType::RRSIG);
         tamper(&q.name, q.qtype, &mut resp.answers);
         resp
     })
@@ -115,4 +122,65 @@ async fn signature_checks_are_bounded() {
     .await;
     let a = r.resolve("www", RecordType::A).await.unwrap();
     assert_eq!(a.security, Security::Bogus);
+}
+
+#[tokio::test]
+async fn a_forged_signature_record_is_not_authenticated() {
+    // Nothing signs an RRSIG record, so this one can't be told from a real
+    // one and the answer must not claim to be secure.
+    let r = resolver(|name, qtype, answers| {
+        if (name, qtype) == ("www", RecordType::RRSIG) {
+            for r in answers {
+                if let RData::RRSIG(s) = &mut r.rdata {
+                    s.signature = vec![0; 64];
+                }
+            }
+        }
+    })
+    .await;
+    let a = r.resolve("www", RecordType::RRSIG).await.unwrap();
+    assert!(!a.answers.is_empty());
+    assert_eq!(a.security, Security::Insecure);
+}
+
+/// Resolves www. with only the given digest types in the trust anchors. The
+/// SHA-256 one is for a key the zone doesn't have.
+async fn security_with_anchors(digests: &[u8]) -> Security {
+    let key = SigningKey::generate(true).unwrap();
+    let zsk = SigningKey::generate(false).unwrap();
+    let records = zonefile::parse(ROOT, ".", "t").unwrap();
+    let root = sign_zone("", records, &key, &zsk, now() - 3600, now() + 86_400).unwrap();
+    let addr = serve(move |query| {
+        let q = &query.questions[0];
+        let mut resp = Message::response_to(query);
+        resp.answers = pick(&root, &q.name, q.qtype);
+        resp
+    })
+    .await;
+    let anchors = digests
+        .iter()
+        .map(|&digest_type| {
+            let digest = ds_digest("", &key.dnskey, digest_type).unwrap();
+            Ds {
+                digest_type,
+                digest: match digest_type {
+                    2 => vec![0; digest.len()],
+                    _ => digest,
+                },
+                ..key.ds("")
+            }
+        })
+        .collect();
+    let r = Resolver::new(ResolverConfig {
+        forwarders: vec![addr.into()],
+        ..ResolverConfig::default()
+    })
+    .with_trust_anchors(anchors);
+    r.resolve("www", RecordType::A).await.unwrap().security
+}
+
+#[tokio::test]
+async fn sha1_digests_are_ignored_beside_stronger_ones() {
+    assert_eq!(security_with_anchors(&[1]).await, Security::Secure);
+    assert_eq!(security_with_anchors(&[1, 2]).await, Security::Bogus);
 }

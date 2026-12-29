@@ -55,6 +55,10 @@ fn common_ancestor(a: &str, b: &str) -> String {
 }
 
 fn bitmap_denies(types: &[RecordType], qtype: RecordType) -> bool {
+    if qtype == RecordType::ANY {
+        // No record has type ANY; it asks for whatever there is.
+        return types.is_empty();
+    }
     !types.contains(&qtype) && !types.contains(&RecordType::CNAME)
 }
 
@@ -87,7 +91,7 @@ fn is_ancestor_cut(owner: &str, types: &[RecordType], name: &str) -> bool {
 /// True when the NSEC (owner, next) proves that `name` does not exist: the
 /// interval covers it, `name` is not an empty non-terminal above `next`,
 /// and the NSEC is authoritative for `name`.
-fn nsec_denies(owner: &str, next: &str, types: &[RecordType], name: &str) -> bool {
+pub fn nsec_denies(owner: &str, next: &str, types: &[RecordType], name: &str) -> bool {
     nsec_covers(owner, next, name)
         && !(next != name && name::is_subdomain(next, name))
         && !is_ancestor_cut(owner, types, name)
@@ -443,6 +447,13 @@ mod tests {
             RecordType::NSEC,
         ]);
         assert!(!proves_no_ds(&signed, "child.example", "example"));
+    }
+
+    #[test]
+    fn any_is_only_denied_where_nothing_exists() {
+        let www = [nsec("www.example", "z.example", &[RecordType::A])];
+        assert!(nsec_nodata(&www, "www.example", RecordType::AAAA));
+        assert!(!nsec_nodata(&www, "www.example", RecordType::ANY));
     }
 
     #[test]

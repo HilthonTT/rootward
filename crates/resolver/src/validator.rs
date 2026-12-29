@@ -109,6 +109,18 @@ impl Resolver {
                 return security;
             }
         }
+        // Signatures aren't signed themselves, so nothing vouches for one
+        // that comes without the records it covers (as in answers to RRSIG
+        // questions).
+        let unvouched = answers.iter().any(|r| match &r.rdata {
+            RData::RRSIG(s) => !answers
+                .iter()
+                .any(|c| c.name == r.name && c.rtype() == s.type_covered),
+            _ => false,
+        });
+        if unvouched {
+            security = security.and(Security::Insecure);
+        }
         if negative {
             security = security.and(
                 self.validate_negative(
@@ -209,6 +221,10 @@ impl Resolver {
         let supported: Vec<&Rrsig> = sigs
             .iter()
             .filter(|s| crypto::algorithm_supported(s.algorithm))
+            // DS records belong to the parent zone. The child can't vouch for
+            // its own (RFC 4035 section 2.4), and trusting its keys to do so
+            // would be circular.
+            .filter(|s| rtype != RecordType::DS || s.signer_name != *owner)
             .take(MAX_CHECKS_PER_RRSET)
             .collect();
 
@@ -479,11 +495,19 @@ impl Resolver {
             ds
         };
 
+        // SHA-1 digests don't count when a stronger one is there (RFC 4509
+        // section 3); accepting either would only be as strong as SHA-1.
+        let stronger = ds_set.iter().any(|d| {
+            d.digest_type != crypto::DIGEST_SHA1
+                && crypto::digest_supported(d.digest_type)
+                && crypto::algorithm_supported(d.algorithm)
+        });
         let usable: Vec<&Ds> = ds_set
             .iter()
             .filter(|d| {
                 crypto::algorithm_supported(d.algorithm) && crypto::digest_supported(d.digest_type)
             })
+            .filter(|d| !(stronger && d.digest_type == crypto::DIGEST_SHA1))
             .take(MAX_CHECKS_PER_RRSET)
             .collect();
         if usable.is_empty() {

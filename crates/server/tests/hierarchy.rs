@@ -324,6 +324,7 @@ async fn build_world() -> World {
              alias CNAME www\n\
              ext CNAME www.insecure.test.\n\
              *.wild A 192.0.2.50\n\
+             *.out CNAME www.insecure.test.\n\
              legacy DNAME example.test.\n\
              moved DNAME insecure.test.\n\
              big TXT {big_txt}\n"
@@ -596,6 +597,21 @@ async fn resolves_and_validates_a_private_hierarchy() {
     assert_eq!(
         addresses(&ext.answers),
         vec!["192.0.2.20".parse::<IpAddr>().unwrap()]
+    );
+
+    // One expanded from a wildcard keeps the proof that it may be, which a
+    // validating client behind us needs.
+    let out = r
+        .resolve("x.out.example.test", RecordType::A)
+        .await
+        .unwrap();
+    assert_eq!(out.answers.last().unwrap().name, "www.insecure.test");
+    assert!(
+        out.authorities
+            .iter()
+            .any(|r| r.rtype() == RecordType::NSEC),
+        "{:?}",
+        out.authorities
     );
 
     let broken = r.resolve("www.broken.test", RecordType::A).await.unwrap();

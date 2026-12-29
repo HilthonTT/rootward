@@ -930,7 +930,14 @@ impl Resolver {
                 .resolve_inner(current, qtype, validate, depth + 1, ctx)
                 .await?;
             answers.extend(next.answers);
-            authorities = next.authorities;
+            // Added to, not replaced: what is here proves the wildcard
+            // expansions in this part of the chain, and validating clients
+            // need that too.
+            for rec in next.authorities {
+                if !authorities.contains(&rec) {
+                    authorities.push(rec);
+                }
+            }
             rcode = next.rcode;
             security = security.and(next.security);
         }

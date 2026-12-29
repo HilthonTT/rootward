@@ -12,24 +12,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use rootward_proto::dnssec::{Security, denial};
-use rootward_proto::{RData, Rcode, Record, RecordType, name};
+use rootward_proto::name::{self, CanonicalKey};
+use rootward_proto::{RData, Rcode, Record, RecordType};
 
 use crate::cache::CachedAnswer;
-
-/// Canonical DNSSEC ordering key: labels from the right.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Canon(Vec<Vec<u8>>);
-
-impl Canon {
-    fn of(n: &str) -> Option<Canon> {
-        let mut labels = name::to_labels(n).ok()?;
-        for l in &mut labels {
-            l.make_ascii_lowercase();
-        }
-        labels.reverse();
-        Some(Canon(labels))
-    }
-}
 
 struct Span {
     owner: String,
@@ -44,7 +30,7 @@ struct ZoneProofs {
     /// The zone's SOA and its signatures, for synthesized negative answers.
     soa: Vec<Record>,
     soa_expires: Instant,
-    spans: BTreeMap<Canon, Span>,
+    spans: BTreeMap<CanonicalKey, Span>,
 }
 
 pub(crate) struct NsecCache {
@@ -113,15 +99,12 @@ impl NsecCache {
             if !name::is_subdomain(&rec.name, &zone) {
                 continue;
             }
-            let Some(key) = Canon::of(&rec.name) else {
-                continue;
-            };
             // RFC 9077: never longer than the SOA's negative TTL.
             let ttl = rec.ttl.min(soa_ttl);
             let mut records = vec![rec.clone()];
             records.extend(sigs_for(&rec.name, RecordType::NSEC));
             entry.spans.insert(
-                key,
+                name::canonical_key(&rec.name),
                 Span {
                     owner: rec.name.clone(),
                     next: next.to_ascii_lowercase(),
@@ -153,7 +136,7 @@ impl NsecCache {
         }
         let live = |s: &&Span| s.expires > now;
         let covering = |target: &str| -> Option<&Span> {
-            let key = Canon::of(target)?;
+            let key = name::canonical_key(target);
             let span = proofs
                 .spans
                 .range(..=key)
@@ -183,15 +166,10 @@ impl NsecCache {
             rcode = Rcode::NOERROR;
             used.push(span);
         } else {
-            if !denial::nsec_covers(&span.owner, &span.next, qname) {
-                return None;
-            }
-            // Below a delegation or DNAME the zone's NSECs don't speak for it.
-            if name::is_subdomain(qname, &span.owner)
-                && (span.types.contains(&RecordType::DNAME)
-                    || (span.types.contains(&RecordType::NS)
-                        && !span.types.contains(&RecordType::SOA)))
-            {
+            // Below a delegation or DNAME the zone's NSECs don't speak for the
+            // name. And if the next name lies below it, the name exists, as
+            // an empty non-terminal.
+            if !denial::nsec_denies(&span.owner, &span.next, &span.types, qname) {
                 return None;
             }
             // The wildcard at the closest encloser must not exist either.
@@ -207,8 +185,7 @@ impl NsecCache {
             }
             let wildcard = name::join("*", &encloser);
             let wspan = covering(&wildcard)?;
-            if wspan.owner == wildcard || !denial::nsec_covers(&wspan.owner, &wspan.next, &wildcard)
-            {
+            if !denial::nsec_denies(&wspan.owner, &wspan.next, &wspan.types, &wildcard) {
                 return None;
             }
             rcode = Rcode::NXDOMAIN;
@@ -381,6 +358,33 @@ mod tests {
         assert!(cache.lookup("sub.example", RecordType::A).is_none());
         assert!(cache.lookup("x.sub.example", RecordType::A).is_none());
         assert!(cache.lookup("b.other", RecordType::A).is_none());
+    }
+
+    #[test]
+    fn empty_non_terminals_exist() {
+        // Zone: example, a.b.example, z.example. b.example has no records,
+        // but it exists because of the name below it.
+        let cache = NsecCache::new(1000);
+        cache.insert(&negative(
+            Rcode::NXDOMAIN,
+            vec![
+                nsec("example", "a.b.example", &[RecordType::SOA]),
+                nsec("a.b.example", "z.example", &[RecordType::A]),
+            ],
+        ));
+        assert!(cache.lookup("b.example", RecordType::A).is_none());
+        assert!(cache.lookup("c.example", RecordType::A).is_some());
+
+        // Likewise *.example, which then matches every other name.
+        let cache = NsecCache::new(1000);
+        cache.insert(&negative(
+            Rcode::NXDOMAIN,
+            vec![
+                nsec("example", "x.*.example", &[RecordType::SOA]),
+                nsec("x.*.example", "z.example", &[RecordType::A]),
+            ],
+        ));
+        assert!(cache.lookup("c.example", RecordType::A).is_none());
     }
 
     #[test]

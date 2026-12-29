@@ -43,6 +43,11 @@ All notable changes to this project are documented here. The format follows
 - **Security:** one response could make the resolver check hundreds of thousands of signatures by combining many keys and signatures with the same key tag (KeyTrap, CVE-2023-50387). The checks are now limited to 16 per record set and 200 per client request.
 - **Security:** the resolver hashed a name again for every NSEC3 record it was compared with, so a response with many records and iterations kept a CPU core busy (CVE-2023-50868). Each name is now hashed once.
 - **Security:** a negative answer from a hosted signed zone searched all its NSEC or NSEC3 records, hashing the name for each, so queries for random names in a large zone could overload the server. The records are now indexed.
+- **Security:** answers to RRSIG questions got the `AD` flag although nothing signs an RRSIG record, so forged ones were passed on as authentic.
+- **Security:** a DS record with a SHA-1 digest was accepted even when the zone also has one with SHA-256 or SHA-384 (RFC 4509 section 3), and one signed by the child zone itself was accepted at all.
+- A name that exists only as part of a longer one (`b.example` when there is `a.b.example`) could get NXDOMAIN from cached NSEC records (`recursion.aggressive_nsec`). So could names matching a wildcard of that kind.
+- An NSEC record that lists record types no longer proves that a name has none when the question is ANY.
+- An answer that follows a wildcard CNAME into another zone keeps the proof for the wildcard. Validating clients behind rootward rejected such answers.
 - NSEC and NSEC3 type bitmaps whose windows are repeated or out of order are rejected as malformed (RFC 4034 section 4.1.2). Found by fuzzing.
 - The validator now checks the "no closer match" proof for wildcard-expanded answers and wildcard NODATA responses, and accepts CNAMEs synthesized from a validated DNAME.
 - Authoritative NODATA answers for DS at an NSEC3 opt-out delegation include the closest-encloser proof.
